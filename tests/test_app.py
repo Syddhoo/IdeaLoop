@@ -62,3 +62,47 @@ def test_reviewer_decision_flow(temp_db):
     assert not at.exception
     assert db.get_idea("IDEA-003")["status"] == "Approved"
     assert db.list_comments("IDEA-003")[0]["author"] == "Reviewer_2"
+
+
+def _open_idea(user: str, idea_id: str) -> AppTest:
+    at = _login(user)
+    at.session_state["selected_idea"] = idea_id
+    at.run()
+    assert not at.exception
+    return at
+
+
+def test_reviewer_sees_ai_analysis(temp_db):
+    at = _open_idea("Reviewer_1", "IDEA-001")
+    text = " ".join(m.value for m in at.markdown)
+    assert "AI score 8.2/10" in text
+    assert "Shared Staging Server Scheduler in Teams" in text      # duplicate tab
+    assert "Start with one squad." in text                          # suggestions tab
+    assert any(mt.value == "8.2 / 10" for mt in at.metric)
+
+
+def test_reviewer_links_duplicate(temp_db):
+    at = _open_idea("Reviewer_1", "IDEA-001")
+    next(b for b in at.button if b.label == "🔗 Link these ideas").click().run()
+    assert not at.exception
+    assert db.list_links("IDEA-001")[0]["other_id"] == "IDEA-002"
+
+
+def test_analyze_all(temp_db, fake_ai):
+    at = _login("Reviewer_2")
+    next(b for b in at.button if b.label.startswith("🤖 Analyze all (4)")).click().run()
+    assert not at.exception
+    assert len(fake_ai.calls) == 4
+    assert all(v is not None for v in at.dataframe[0].value["AI score"])
+
+
+def test_ai_failure_is_shown_not_crashing(temp_db, monkeypatch):
+    from ideapool import ai
+    from ideapool.ai import evaluator
+
+    def broken():
+        raise ai.AINotConfiguredError("GEMINI_API_KEY is not set")
+    monkeypatch.setattr(evaluator, "get_provider", broken)
+    at = _open_idea("Reviewer_1", "IDEA-001")
+    assert any("GEMINI_API_KEY" in e.value for e in at.error)
+    assert any(b.label == "🔄 Retry" for b in at.button)

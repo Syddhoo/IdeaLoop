@@ -1,7 +1,8 @@
 # UI
 streamlit>=1.40
-# AI evaluation (Claude)
-anthropic>=0.70
+# AI providers (pick one with AI_PROVIDER in .env)
+anthropic>=2.18
+google-genai>=3.8
 # Config / data / charts
 python-dotenv>=1.0
 pydantic>=2.8

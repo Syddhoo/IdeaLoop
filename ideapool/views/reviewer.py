@@ -1,12 +1,20 @@
-"""Reviewer view: queue of ideas from assigned submitters, idea detail, comments and decisions."""
+"""Reviewer view: queue of ideas from assigned submitters, AI analysis, comments and decisions."""
 import pandas as pd
 import streamlit as st
 
-from ideapool import auth, db
+from ideapool import ai, auth, db
+from ideapool.ai import evaluator
+from ideapool.ai.evaluator import CRITERIA, StoredAnalysis
 from ideapool.models import COMMENT_REQUIRED, REVIEWER_DECISIONS, Status
 from ideapool.views.common import fmt_ts, render_comments, render_history, show_flash, status_badge
 
 NO_CHANGE = "Keep current status"
+RECOMMENDATION_STYLE = {  # icon + label, never color alone
+    "Approve": ("✅", "green"),
+    "Needs Revision": ("✏️", "orange"),
+    "Park": ("⏸️", "gray"),
+}
+RELATIONSHIP_STYLE = {"duplicate": "red", "overlapping": "orange", "related": "blue"}
 
 
 def render(user: str) -> None:
@@ -17,7 +25,10 @@ def render(user: str) -> None:
     if not assigned:
         st.warning(f"No submitters are assigned to {user}. Check data/reviewer_assignments.json.")
         return
-    st.caption("Reviewing ideas from: " + ", ".join(f"**{s}**" for s in assigned))
+    st.caption(
+        "Reviewing ideas from: " + ", ".join(f"**{s}**" for s in assigned)
+        + f" · AI: {ai.provider_label()}"
+    )
 
     ideas = db.list_ideas(assigned)
     count = lambda *s: sum(i["status"] in s for i in ideas)  # noqa: E731
@@ -28,9 +39,17 @@ def render(user: str) -> None:
     cols[3].metric("Approved", count(Status.APPROVED))
     cols[4].metric("Needs revision / Parked", count(Status.NEEDS_REVISION, Status.PARKED))
 
-    flt = st.segmented_control(
-        "Filter by status", ["All", *Status], default="All", key="status_filter"
-    ) or "All"
+    f_col, b_col = st.columns([4, 1], vertical_alignment="bottom")
+    with f_col:
+        flt = st.segmented_control(
+            "Filter by status", ["All", *Status], default="All", key="status_filter"
+        ) or "All"
+    pending = [i for i in ideas if i["ai_score"] is None]
+    with b_col:
+        if st.button(f"🤖 Analyze all ({len(pending)})", disabled=not pending, width="stretch",
+                     help="Run the AI analysis for every idea in your queue that doesn't have one yet."):
+            _analyze_many(pending)
+
     shown = [i for i in ideas if flt == "All" or i["status"] == flt]
     if not shown:
         st.info("No ideas with this status.")
@@ -42,16 +61,24 @@ def render(user: str) -> None:
                 "Submitter": [i["submitter"] for i in shown],
                 "Department": [i["department"] for i in shown],
                 "Status": [i["status"] for i in shown],
+                "AI score": [i["ai_score"] for i in shown],
+                "AI suggests": [i["ai_recommendation"] or "" for i in shown],
                 "Submitted": [fmt_ts(i["created_at"]) for i in shown],
                 "💬": [i["comment_count"] for i in shown],
             }
         )
-        st.caption("Click a row to open the idea.")
+        st.caption("Click a row to open the idea. The AI analysis runs the first time an idea is opened.")
         # The key changes with the filter and after each action, so a stale row
         # selection never points at a different idea.
         event = st.dataframe(
             df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
             key=f"queue_{flt}_{st.session_state.get('queue_ver', 0)}",
+            column_config={
+                "AI score": st.column_config.ProgressColumn(
+                    "AI score", min_value=0, max_value=10, format="%.1f",
+                    help="Weighted AI score out of 10. Empty until analyzed.",
+                ),
+            },
         )
         if event.selection.rows:
             st.session_state.selected_idea = df.iloc[event.selection.rows[0]]["ID"]
@@ -63,6 +90,44 @@ def render(user: str) -> None:
         _detail(idea, user)
 
 
+# --- AI runs ------------------------------------------------------------------------
+
+def _ai_errors() -> dict[str, str]:
+    return st.session_state.setdefault("ai_errors", {})
+
+
+def _run_analysis(idea_id: str) -> StoredAnalysis | None:
+    try:
+        with st.spinner(f"🤖 Analyzing {idea_id} with {ai.provider_label()}…"):
+            result = evaluator.analyze_idea(idea_id)
+        _ai_errors().pop(idea_id, None)
+        return result
+    except ai.AIError as e:
+        _ai_errors()[idea_id] = str(e)
+        return None
+
+
+def _analyze_many(ideas: list[dict]) -> None:
+    bar = st.progress(0.0, text="Starting AI analysis…")
+    done = 0
+    for n, idea in enumerate(ideas, start=1):
+        bar.progress((n - 1) / len(ideas), text=f"Analyzing {idea['id']} ({n}/{len(ideas)})…")
+        try:
+            evaluator.analyze_idea(idea["id"])
+            _ai_errors().pop(idea["id"], None)
+            done += 1
+        except ai.AIError as e:
+            st.error(f"Stopped at {idea['id']}: {e}")
+            break
+    bar.empty()
+    if done:
+        st.session_state.flash = f"AI analysis finished for {done} idea(s)."
+        st.session_state.queue_ver = st.session_state.get("queue_ver", 0) + 1
+        st.rerun()
+
+
+# --- Idea detail --------------------------------------------------------------------
+
 def _detail(idea: dict, user: str) -> None:
     st.subheader(idea["title"])
     st.markdown(
@@ -70,29 +135,31 @@ def _detail(idea: dict, user: str) -> None:
         f" · submitted {fmt_ts(idea['created_at'])} · {status_badge(idea['status'])}"
     )
 
+    stored = evaluator.get_analysis(idea["id"])
+    if stored is None and idea["id"] not in _ai_errors():
+        stored = _run_analysis(idea["id"])
+
     left, right = st.columns([3, 2], gap="large")
     with left:
+        _ai_header(idea, stored)
         t_idea, t_eval, t_dup, t_sugg = st.tabs(
             ["📄 Idea", "🤖 AI evaluation", "🔁 Duplicates & overlap", "💡 Improvement suggestions"]
         )
         with t_idea:
             st.markdown(f"**Description**  \n{idea['description']}")
             st.markdown(f"**Expected impact**  \n{idea['expected_impact']}")
-        with t_eval:
-            st.info(
-                "**Coming in Phase 2.** Scores for feasibility, business impact, cost/effort "
-                "and strategic alignment, each with a short rationale."
-            )
-        with t_dup:
-            st.info(
-                "**Coming in Phase 2.** Similar or overlapping ideas, how they overlap, "
-                "and options to merge or link them."
-            )
-        with t_sugg:
-            st.info(
-                "**Coming in Phase 2.** Suggested refinements: MVP scope, risks and edge cases, "
-                "and success metrics."
-            )
+            _linked_ideas(idea)
+        if stored:
+            with t_eval:
+                _evaluation(stored)
+            with t_dup:
+                _duplicates(idea, stored, user)
+            with t_sugg:
+                _suggestions(idea, stored)
+        else:
+            for tab in (t_eval, t_dup, t_sugg):
+                with tab:
+                    st.info("No AI analysis yet. See the message above.")
 
     with right:
         _decision_form(idea, user)
@@ -100,6 +167,116 @@ def _detail(idea: dict, user: str) -> None:
         render_comments(db.list_comments(idea["id"]))
         with st.expander("🕓 Status history"):
             render_history(db.list_status_history(idea["id"]))
+
+
+def _ai_header(idea: dict, stored: StoredAnalysis | None) -> None:
+    """One line above the tabs: who produced the analysis, plus a re-run button."""
+    info, btn = st.columns([4, 1], vertical_alignment="center")
+    error = _ai_errors().get(idea["id"])
+    with info:
+        if error:
+            st.error(f"AI analysis failed: {error}")
+        elif stored:
+            icon, color = RECOMMENDATION_STYLE[stored.analysis.evaluation.recommendation]
+            st.markdown(
+                f"🤖 **AI score {stored.overall_score:.1f}/10** · "
+                f":{color}-badge[{icon} {stored.analysis.evaluation.recommendation}]  \n"
+                f":gray[{stored.provider.title()} · {stored.model} · {fmt_ts(stored.created_at)}]"
+            )
+    with btn:
+        label = "Retry" if error or not stored else "Re-run AI"
+        if st.button(f"🔄 {label}", key=f"rerun_{idea['id']}", width="stretch"):
+            if _run_analysis(idea["id"]):
+                st.session_state.flash = f"AI analysis updated for {idea['id']}."
+            st.session_state.queue_ver = st.session_state.get("queue_ver", 0) + 1
+            st.rerun()
+
+
+def _evaluation(stored: StoredAnalysis) -> None:
+    ev = stored.analysis.evaluation
+    icon, _ = RECOMMENDATION_STYLE[ev.recommendation]
+    c1, c2 = st.columns(2)
+    c1.metric("Overall score", f"{stored.overall_score:.1f} / 10")
+    c2.metric("AI recommendation", f"{icon} {ev.recommendation}")
+    st.markdown(ev.summary)
+    st.caption(f"Why: {ev.recommendation_reason}")
+
+    for key, (label, weight, high_means) in CRITERIA.items():
+        crit = getattr(ev, key)
+        st.markdown(f"**{label}** · {crit.score}/10 :gray[(weight {weight:.0%}; high = {high_means})]")
+        st.progress(crit.score / 10)
+        st.caption(crit.rationale)
+    st.caption("Overall score = weighted average of the four criteria, computed by IdeaPool.")
+
+
+def _duplicates(idea: dict, stored: StoredAnalysis, user: str) -> None:
+    newer = db.count_ideas_created_after(stored.created_at)
+    if newer:
+        st.info(f"{newer} idea(s) were submitted after this analysis. Click **Re-run AI** to include them.")
+
+    linked = {link["other_id"] for link in db.list_links(idea["id"])}
+    matches = stored.analysis.duplicates
+    if not matches:
+        st.success("No overlapping ideas found in the pool.")
+    for m in matches:
+        other = db.get_idea(m.idea_id)
+        if other is None:  # idea was deleted since the analysis
+            continue
+        with st.container(border=True):
+            st.markdown(
+                f"**{other['title']}**  \n`{other['id']}` · by {other['submitter']} · {other['department']}"
+                f" · {status_badge(other['status'])} · "
+                f":{RELATIONSHIP_STYLE[m.relationship]}-badge[{m.relationship.title()}]"
+            )
+            st.progress(m.similarity / 100, text=f"{m.similarity}% overlap")
+            st.markdown(f"**How they overlap:** {m.overlap}")
+            st.markdown(f"**Suggestion:** {m.recommendation}")
+            if m.idea_id in linked:
+                st.caption("🔗 Linked")
+            elif st.button("🔗 Link these ideas", key=f"link_{idea['id']}_{m.idea_id}"):
+                db.add_link(idea["id"], m.idea_id, m.relationship, user)
+                st.session_state.flash = f"Linked {idea['id']} with {m.idea_id}."
+                st.rerun()
+
+    reverse = [(src, m) for src, m in evaluator.reverse_matches(idea["id"])
+               if src not in {d.idea_id for d in matches}]
+    if reverse:
+        st.markdown("##### Also flagged by other ideas' analyses")
+        for src, m in reverse:
+            other = db.get_idea(src)
+            if other:
+                st.markdown(
+                    f"- `{src}` **{other['title']}** · {m.similarity}% · "
+                    f":{RELATIONSHIP_STYLE[m.relationship]}-badge[{m.relationship.title()}]  \n"
+                    f"  {m.overlap}"
+                )
+
+
+def _suggestions(idea: dict, stored: StoredAnalysis) -> None:
+    s = stored.analysis.suggestions
+    if s.suggested_title.strip().lower() != idea["title"].strip().lower():
+        st.markdown(f"**Suggested title:** {s.suggested_title}")
+    st.markdown(f"**🎯 MVP scope**  \n{s.mvp_scope}")
+    for heading, items in (
+        ("⚠️ Risks & edge cases", s.risks_and_edge_cases),
+        ("📏 Success metrics", s.success_metrics),
+        ("❓ Open questions for the submitter", s.open_questions),
+    ):
+        if items:
+            st.markdown(f"**{heading}**\n" + "\n".join(f"- {item}" for item in items))
+    st.caption("Tip: copy useful suggestions into a comment so the submitter sees them.")
+
+
+def _linked_ideas(idea: dict) -> None:
+    links = db.list_links(idea["id"])
+    if links:
+        st.markdown("**🔗 Linked ideas**")
+        for link in links:
+            st.markdown(
+                f"- `{link['other_id']}` {link['title']} · {link['submitter']} · "
+                f"{status_badge(link['status'])} · {link['relationship']} "
+                f":gray[(linked by {link['created_by']})]"
+            )
 
 
 def _decision_form(idea: dict, user: str) -> None:

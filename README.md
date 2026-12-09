@@ -13,8 +13,17 @@ streamlit run app.py
 ```
 
 First-time setup: `python -m venv .venv`, then `pip install -r requirements.txt`.
-For the AI features (Phase 2), copy `.env.example` to `.env` and run `ant auth login`
-or set `ANTHROPIC_API_KEY`.
+
+## AI provider
+
+Copy `.env.example` to `.env`. The provider is one setting:
+
+| `AI_PROVIDER` | Also set |
+|---|---|
+| `gemini` (default) | `GEMINI_API_KEY` (free key: https://aistudio.google.com/apikey), optionally `GEMINI_MODEL` |
+| `claude` | Run `ant auth login`, or set `ANTHROPIC_API_KEY`; optionally `CLAUDE_MODEL`, `CLAUDE_EFFORT` |
+
+Restart the app after changing `.env`.
 
 ## Phase 1 (done)
 
@@ -26,6 +35,28 @@ or set `ANTHROPIC_API_KEY`.
   comment, and move it through *Submitted → Under Review → Approved / Needs Revision / Parked*.
   "Needs Revision" and "Parked" require a comment.
 - The 8 sample ideas from the problem statement are loaded on first run.
+
+## Phase 2 (done): AI analysis for reviewers
+
+One AI call per idea returns all three results, stored in SQLite (`ai_analyses` table):
+
+- **Evaluation**: feasibility, business impact, cost/effort and strategic alignment (1-10, each
+  with a rationale), a summary and a recommendation (Approve / Needs Revision / Park). The
+  overall score is a weighted average computed by the app (35% impact, 25% feasibility,
+  25% alignment, 15% cost/effort), not a number the model invents.
+- **Duplicates & overlap**: the idea is compared with the rest of the pool (all reviewers),
+  each match has a similarity %, a type (duplicate / overlapping / related), how they overlap,
+  and a merge-or-link suggestion. Reviewers can **link** ideas. Ids the model invents are dropped.
+- **Improvement suggestions**: clearer title, MVP scope, risks and edge cases, success metrics,
+  open questions.
+
+The analysis runs the first time a reviewer opens an idea (or use **Analyze all**), and can be
+re-run. Submitters don't see AI output.
+
+Code: `ideapool/ai/` - `base.py` (provider interface), `gemini_provider.py`, `claude_provider.py`,
+`schemas.py` (output format), `evaluator.py` (prompt, scoring, duplicate candidates, storage).
+To add another provider, implement `generate(system, prompt, schema)` and register it in
+`ideapool/ai/__init__.py`.
 
 ## Data files
 
@@ -45,7 +76,7 @@ ideapool/auth.py         Users, roles by prefix, reviewer assignments
 ideapool/models.py       Status workflow, idea validation (pydantic)
 ideapool/db.py           SQLite schema and queries
 ideapool/views/          landing.py, submitter.py, reviewer.py, common.py
-ideapool/ai_evaluator.py Phase 2: Claude evaluation (placeholder)
+ideapool/ai/              AI providers (Gemini, Claude) and the idea evaluator
 tests/                   pytest, including headless UI tests with Streamlit AppTest
 ```
 

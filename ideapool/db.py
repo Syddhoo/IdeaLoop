@@ -42,6 +42,27 @@ CREATE TABLE IF NOT EXISTS status_history (
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_idea ON status_history (idea_id);
+
+-- Latest AI analysis per idea (evaluation, suggestions, duplicates) as JSON.
+CREATE TABLE IF NOT EXISTS ai_analyses (
+    idea_id        TEXT PRIMARY KEY REFERENCES ideas (id) ON DELETE CASCADE,
+    provider       TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    overall_score  REAL NOT NULL,
+    recommendation TEXT NOT NULL,
+    result_json    TEXT NOT NULL,
+    created_at     TEXT NOT NULL
+);
+
+-- Reviewer-confirmed links between overlapping ideas; the pair is stored sorted.
+CREATE TABLE IF NOT EXISTS idea_links (
+    idea_a       TEXT NOT NULL REFERENCES ideas (id) ON DELETE CASCADE,
+    idea_b       TEXT NOT NULL REFERENCES ideas (id) ON DELETE CASCADE,
+    relationship TEXT NOT NULL,
+    created_by   TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    PRIMARY KEY (idea_a, idea_b)
+);
 """
 
 
@@ -111,8 +132,11 @@ def list_ideas(submitters: list[str]) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
             f"""SELECT i.*,
-                       (SELECT COUNT(*) FROM comments c WHERE c.idea_id = i.id) AS comment_count
+                       (SELECT COUNT(*) FROM comments c WHERE c.idea_id = i.id) AS comment_count,
+                       a.overall_score AS ai_score,
+                       a.recommendation AS ai_recommendation
                 FROM ideas i
+                LEFT JOIN ai_analyses a ON a.idea_id = i.id
                 WHERE LOWER(i.submitter) IN ({marks})
                 ORDER BY i.created_at DESC, i.id DESC""",
             [s.lower() for s in submitters],
@@ -167,5 +191,68 @@ def list_status_history(idea_id: str) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT * FROM status_history WHERE idea_id = ? ORDER BY created_at, id", (idea_id,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_all_ideas() -> list[dict]:
+    """Every idea in the pool (used for duplicate detection)."""
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM ideas ORDER BY id").fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_ideas_created_after(ts: str) -> int:
+    with get_conn() as conn:
+        return conn.execute("SELECT COUNT(*) FROM ideas WHERE created_at > ?", (ts,)).fetchone()[0]
+
+
+# --- AI analyses ---------------------------------------------------------------
+
+def save_analysis(idea_id: str, provider: str, model: str, overall_score: float,
+                  recommendation: str, result_json: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO ai_analyses (idea_id, provider, model, overall_score,"
+            " recommendation, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (idea_id, provider, model, overall_score, recommendation, result_json, _now()),
+        )
+
+
+def get_analysis(idea_id: str) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM ai_analyses WHERE idea_id = ?", (idea_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_analyses() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM ai_analyses").fetchall()
+    return [dict(r) for r in rows]
+
+
+# --- Links between ideas ---------------------------------------------------------
+
+def add_link(idea_id: str, other_id: str, relationship: str, created_by: str) -> None:
+    a, b = sorted((idea_id, other_id))
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO idea_links (idea_a, idea_b, relationship, created_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (a, b, relationship, created_by, _now()),
+        )
+
+
+def list_links(idea_id: str) -> list[dict]:
+    """Links touching this idea, with the other idea's id, title, submitter and status."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT o.id AS other_id, o.title, o.submitter, o.status,
+                      l.relationship, l.created_by, l.created_at
+               FROM idea_links l
+               JOIN ideas o ON o.id = CASE WHEN l.idea_a = ? THEN l.idea_b ELSE l.idea_a END
+               WHERE l.idea_a = ? OR l.idea_b = ?
+               ORDER BY o.id""",
+            (idea_id, idea_id, idea_id),
         ).fetchall()
     return [dict(r) for r in rows]
