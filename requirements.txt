@@ -1,0 +1,11 @@
+# UI
+streamlit>=1.40
+# AI evaluation (Claude)
+anthropic>=0.70
+# Config / data / charts
+python-dotenv>=1.0
+pydantic>=2.8
+pandas>=2.2
+plotly>=5.24
+# Dev
+pytest>=8.3

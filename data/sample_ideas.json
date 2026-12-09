@@ -1,0 +1,66 @@
+[
+  {
+    "id": "IDEA-001",
+    "submitter": "Submitter_1",
+    "title": "Automated QA Environment Booking Bot",
+    "department": "QA",
+    "description": "A Slack bot that lets QA engineers reserve staging servers in 2-hour blocks and auto-releases them if idle, preventing accidental overwrites during regression runs.",
+    "expected_impact": "Saves ~5 hours/week of blocked testing across 4 squads."
+  },
+  {
+    "id": "IDEA-002",
+    "submitter": "Submitter_2",
+    "title": "Shared Staging Server Scheduler in Teams",
+    "department": "Dev",
+    "description": "Build a calendar booking tool inside Microsoft Teams so developers and testers can lock test environments before deploying branches and avoid clashing.",
+    "expected_impact": "Eliminates deployment collisions before release sign-off."
+  },
+  {
+    "id": "IDEA-003",
+    "submitter": "Submitter_3",
+    "title": "Smart Staging Lock & Auto-Teardown",
+    "department": "DevOps",
+    "description": "Integrate CI/CD pipelines with a lightweight lock manager that blocks deployments to staging if active automated tests are running, and spins down idle containers at night.",
+    "expected_impact": "Cuts cloud staging costs by 25% and stops mid-test deployment failures."
+  },
+  {
+    "id": "IDEA-004",
+    "submitter": "Submitter_4",
+    "title": "AI-Assisted Database Migration Reviewer",
+    "department": "DBA",
+    "description": "Scan SQL migration scripts in pull requests to flag missing indexes, table-locking ALTER statements, and rollback risks before DBA approval.",
+    "expected_impact": "Reduces production hotfixes and speeds up PR review turnaround by 40%."
+  },
+  {
+    "id": "IDEA-005",
+    "submitter": "Submitter_1",
+    "title": "One-Click Client Holiday & Leave Sync",
+    "department": "PMO",
+    "description": "Parse outgoing OOO emails and calendar invites to flag mismatches between internal HRMS leave records and client billing sheets before month-end invoicing.",
+    "expected_impact": "Prevents invoice disputes and saves 12 hours/month for Finance."
+  },
+  {
+    "id": "IDEA-006",
+    "submitter": "Submitter_2",
+    "title": "Free Coffee Machine on 3rd Floor",
+    "department": "Admin",
+    "description": "Install an espresso machine near the east wing pantry so people don't have to walk downstairs.",
+    "expected_impact": "Better employee mood."
+  },
+  {
+    "id": "IDEA-007",
+    "submitter": "Submitter_3",
+    "title": "Automated PII Masking for Lower Environments",
+    "department": "DBA",
+    "description": "An automated data-sanitization pipeline that masks customer emails, phone numbers, and PAN/Aadhaar fields whenever production snapshots are cloned to QA.",
+    "expected_impact": "100% compliance with data privacy audits and faster QA data refresh."
+  },
+  {
+    "id": "IDEA-008",
+    "submitter": "Submitter_4",
+    "title": "App Idea",
+    "department": "Dev",
+    "description": "We should use AI to write unit tests automatically for old code.",
+    "expected_impact": "Faster coding."
+  }
+]
