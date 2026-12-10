@@ -65,6 +65,25 @@ CREATE TABLE IF NOT EXISTS idea_revisions (
 );
 CREATE INDEX IF NOT EXISTS idx_revisions_idea ON idea_revisions (idea_id);
 
+-- AI-generated delivery milestones of an approved idea, in order. Regenerating replaces them.
+CREATE TABLE IF NOT EXISTS idea_milestones (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    idea_id     TEXT NOT NULL REFERENCES ideas (id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    title       TEXT NOT NULL,
+    description TEXT NOT NULL,
+    done_when   TEXT NOT NULL,
+    duration    TEXT NOT NULL,
+    created_by  TEXT NOT NULL,
+    provider    TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'Not started',
+    status_by   TEXT,
+    status_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_milestones_idea ON idea_milestones (idea_id, position);
+
 -- Reviewer-made groups of related ideas. Groups are never deleted: ungrouping sets
 -- dissolved_at, so their discussion is kept as read-only history.
 CREATE TABLE IF NOT EXISTS idea_groups (
@@ -153,6 +172,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for col in ("dissolved_at", "dissolved_by"):
         if col not in cols:
             conn.execute(f"ALTER TABLE idea_groups ADD COLUMN {col} TEXT")
+    ms_cols = {r["name"] for r in conn.execute("PRAGMA table_info(idea_milestones)")}
+    if "status" not in ms_cols:
+        conn.execute("ALTER TABLE idea_milestones ADD COLUMN status TEXT NOT NULL DEFAULT 'Not started'")
+    for col in ("status_by", "status_at"):
+        if col not in ms_cols:
+            conn.execute(f"ALTER TABLE idea_milestones ADD COLUMN {col} TEXT")
     # Old one-row-per-idea membership table -> membership history.
     if conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'idea_group_members'"
@@ -234,8 +259,13 @@ def add_comment(idea_id: str, author: str, body: str) -> None:
         )
 
 
+class StatusLockedError(ValueError):
+    """The idea's status can no longer be changed (it is Approved)."""
+
+
 def update_status(idea_id: str, new_status: Status, changed_by: str) -> bool:
-    """Move an idea to a new status and record it. Returns False if nothing changed."""
+    """Move an idea to a new status and record it. Returns False if nothing changed.
+    Approved is final: raises StatusLockedError for any change away from it."""
     new_status = Status(new_status)
     with get_conn() as conn:
         row = conn.execute("SELECT status FROM ideas WHERE id = ?", (idea_id,)).fetchone()
@@ -243,6 +273,8 @@ def update_status(idea_id: str, new_status: Status, changed_by: str) -> bool:
             raise ValueError(f"Unknown idea {idea_id}")
         if row["status"] == new_status:
             return False
+        if row["status"] == Status.APPROVED:
+            raise StatusLockedError(f"{idea_id} is approved; its status can no longer be changed.")
         ts = _now()
         conn.execute(
             "UPDATE ideas SET status = ?, updated_at = ? WHERE id = ?", (new_status, ts, idea_id)
@@ -588,3 +620,62 @@ def list_group_comments(group_id: int) -> list[dict]:
             "SELECT * FROM group_comments WHERE group_id = ? ORDER BY created_at, id", (group_id,)
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# --- Idea milestones ------------------------------------------------------------------------
+
+MILESTONE_STATUSES = ["Not started", "In progress", "Blocked", "Done"]
+
+
+class MilestoneError(ValueError):
+    """A milestone request that breaks a rule; the message is shown to the user."""
+
+
+def replace_milestones(idea_id: str, milestones: list[dict], created_by: str,
+                       provider: str, model: str) -> None:
+    """Store an approved idea's milestones (title, description, done_when, duration),
+    replacing any earlier set."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT status FROM ideas WHERE id = ?", (idea_id,)).fetchone()
+        if row is None or row["status"] != Status.APPROVED:
+            raise MilestoneError("Milestones can only be defined for approved ideas.")
+        started = conn.execute(
+            "SELECT COUNT(*) FROM idea_milestones WHERE idea_id = ? AND status != ?",
+            (idea_id, MILESTONE_STATUSES[0]),
+        ).fetchone()[0]
+        if started:
+            raise MilestoneError("Work has started on these milestones, so they can't be regenerated.")
+        conn.execute("DELETE FROM idea_milestones WHERE idea_id = ?", (idea_id,))
+        ts = _now()
+        conn.executemany(
+            "INSERT INTO idea_milestones (idea_id, position, title, description, done_when, duration,"
+            " created_by, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(idea_id, n, m["title"], m["description"], m["done_when"], m["duration"],
+              created_by, provider, model, ts) for n, m in enumerate(milestones, start=1)],
+        )
+
+
+def list_milestones(idea_id: str) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM idea_milestones WHERE idea_id = ? ORDER BY position", (idea_id,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_milestone(milestone_id: int) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM idea_milestones WHERE id = ?", (milestone_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def set_milestone_status(milestone_id: int, status: str, user: str) -> None:
+    """Record a milestone's progress. Permission is checked by the caller
+    (see ideapool.ai.milestones.update_status)."""
+    if status not in MILESTONE_STATUSES:
+        raise MilestoneError(f"Unknown milestone status '{status}'.")
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE idea_milestones SET status = ?, status_by = ?, status_at = ? WHERE id = ?",
+            (status, user, _now(), milestone_id),
+        )

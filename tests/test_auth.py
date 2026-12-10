@@ -1,4 +1,4 @@
-from ideapool import auth
+from idealoop import auth
 
 ASSIGN = {"Reviewer_1": ["Submitter_1", "Submitter_2"], "Reviewer_2": ["Submitter_3"]}
 

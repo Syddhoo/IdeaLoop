@@ -21,6 +21,8 @@ def show_flash() -> None:
     """Show a message queued before the last st.rerun()."""
     if msg := st.session_state.pop("flash", None):
         st.toast(msg, icon="✅")
+    if msg := st.session_state.pop("flash_error", None):
+        st.toast(msg, icon="⚠️")
 
 
 def render_comments(comments: list[dict]) -> None:

@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from ideapool import ai, auth, db
 from ideapool.ai import evaluator
 from ideapool.models import DEPARTMENTS, FIELD_LABELS, IdeaInput, Status
-from ideapool.views import group_discussion, group_summary_view
+from ideapool.views import group_discussion, group_summary_view, milestones_view
 from ideapool.views.common import fmt_ts, render_comments, render_history, show_flash, status_badge
 
 
@@ -93,6 +93,10 @@ def _my_ideas(ideas: list[dict]) -> None:
                 render_comments(db.list_comments(idea["id"]))
                 st.markdown("**Status history**")
                 render_history(db.list_status_history(idea["id"]))
+            items = db.list_milestones(idea["id"])
+            if items:
+                st.markdown("**🏁 Milestones**")
+                milestones_view.render_list(items, idea["submitter"])
             if needs_revision:
                 _revise_form(idea)
 

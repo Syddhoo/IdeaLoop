@@ -1,4 +1,4 @@
-# IdeaPool
+# IdeaLoop
 
 Hackathon demo (InnovateX 2026, IdeaLoop AI): employees submit ideas, Claude evaluates them,
 and reviewers discuss and decide on them.
@@ -32,7 +32,8 @@ Restart the app after changing `.env`.
 - **Submitter**: submit an idea (title, department, description, expected impact); see own
   ideas with status, reviewer comments and status history.
 - **Reviewer**: queue of ideas from assigned submitters only, filter by status, open an idea,
-  comment, and move it through *Submitted → Under Review → Approved / Needs Revision / Parked*.
+  comment, and move it through *Submitted → Under Review → Approved / Needs Revision / Parked*. **Approved is final**:
+  after approval the status can't be changed any more (only comments can be added).
   "Needs Revision" and "Parked" require a comment.
 - The 8 sample ideas from the problem statement are loaded on first run.
 
@@ -54,10 +55,10 @@ One AI call per idea returns all three results, stored in SQLite (`ai_analyses` 
 The analysis runs the first time a reviewer opens an idea (or use **Analyze all**), and can be
 re-run. Submitters don't see AI output.
 
-Code: `ideapool/ai/` - `base.py` (provider interface), `gemini_provider.py`, `claude_provider.py`,
+Code: `idealoop/ai/` - `base.py` (provider interface), `gemini_provider.py`, `claude_provider.py`,
 `schemas.py` (output format), `evaluator.py` (prompt, scoring, duplicate candidates, storage).
 To add another provider, implement `generate(system, prompt, schema)` and register it in
-`ideapool/ai/__init__.py`.
+`idealoop/ai/__init__.py`.
 
 ## Revise and resubmit
 
@@ -94,6 +95,23 @@ Tables: `idea_groups` (with `dissolved_at`), `group_memberships` (membership his
 group per idea), `group_summaries`, `group_comments`. Older databases are
 migrated automatically on startup.
 
+## Milestones for approved ideas
+
+When an idea is **Approved**, the reviewer opens the **🏁 Milestones** tab (next to *Improvement
+suggestions*) and clicks **🏁 Define Milestones**. The AI turns the idea's title, description and
+expected impact into 4-5 delivery milestones (title, what it involves, a "done when" check, an
+estimated duration), stored in `idea_milestones`.
+
+- Each milestone is a one-line card (`⚪ 1. Title · ⏱ duration`); expand it for the details.
+- Each card has a status dropdown: *Not started / In progress / Blocked / Done*. Both the idea's
+  submitter and their reviewer can change it, and the card shows who changed it last. A progress bar
+  shows "n of m milestones done".
+- The submitter sees the milestones on the idea's card in **My ideas**.
+- The reviewer can regenerate milestones until any of them leaves *Not started*; regenerating would
+  then discard progress, so the button is disabled.
+
+Code: `idealoop/ai/milestones.py`, `idealoop/views/milestones_view.py`.
+
 ## Data files
 
 | File | Purpose |
@@ -101,18 +119,18 @@ migrated automatically on startup.
 | `data/users.json` | Hardcoded users shown in the dropdown |
 | `data/reviewer_assignments.json` | Which submitters each reviewer reviews |
 | `data/sample_ideas.json` | Seed ideas, each with a `submitter` |
-| `data/ideapool.db` | SQLite database, created on first run (delete it to reset the demo) |
+| `data/idealoop.db` | SQLite database, created on first run (delete it to reset the demo) |
 
 ## Layout
 
 ```
 app.py                   Entry point; routes to the landing, submitter or reviewer view
-ideapool/config.py       Paths and settings (.env)
-ideapool/auth.py         Users, roles by prefix, reviewer assignments
-ideapool/models.py       Status workflow, idea validation (pydantic)
-ideapool/db.py           SQLite schema and queries
-ideapool/views/          landing.py, submitter.py, reviewer.py, common.py
-ideapool/ai/              AI providers (Gemini, Claude) and the idea evaluator
+idealoop/config.py       Paths and settings (.env)
+idealoop/auth.py         Users, roles by prefix, reviewer assignments
+idealoop/models.py       Status workflow, idea validation (pydantic)
+idealoop/db.py           SQLite schema and queries
+idealoop/views/          landing.py, submitter.py, reviewer.py, common.py
+idealoop/ai/              AI providers (Gemini, Claude) and the idea evaluator
 tests/                   pytest, including headless UI tests with Streamlit AppTest
 ```
 

@@ -1,10 +1,11 @@
 import pytest
 
-from ideapool import db
-from ideapool.ai import evaluator
-from ideapool.ai import group_summary
-from ideapool.ai.schemas import (
-    CriterionScore, DuplicateMatch, Evaluation, GroupSummary, IdeaAnalysis, IdeaRole, Suggestions,
+from idealoop import db
+from idealoop.ai import evaluator
+from idealoop.ai import group_summary, milestones
+from idealoop.ai.schemas import (
+    CriterionScore, DuplicateMatch, Evaluation, GroupSummary, IdeaAnalysis, IdeaRole, Milestone,
+    MilestonePlan, Suggestions,
 )
 
 
@@ -18,6 +19,14 @@ class FakeProvider:
 
     def generate(self, system, prompt, schema):
         self.calls.append(prompt)
+        if schema is MilestonePlan:
+            title = prompt.splitlines()[0].removeprefix("Title: ")
+            # Six milestones: the app keeps at most five.
+            return MilestonePlan(milestones=[
+                Milestone(title=f"Step {n} for {title}", description=f"Work for step {n}.",
+                          done_when=f"Step {n} is signed off.", duration=f"{n} week(s)")
+                for n in range(1, 7)
+            ])
         if schema is GroupSummary:
             ids = [line.split(": ", 1)[1] for line in prompt.splitlines() if line.startswith("ID: ")]
             return GroupSummary(
@@ -65,6 +74,7 @@ def fake_ai(monkeypatch):
     provider = FakeProvider()
     monkeypatch.setattr(evaluator, "get_provider", lambda: provider)
     monkeypatch.setattr(group_summary, "get_provider", lambda: provider)
+    monkeypatch.setattr(milestones, "get_provider", lambda: provider)
     return provider
 
 

@@ -3,10 +3,11 @@ import pandas as pd
 import streamlit as st
 
 from ideapool import ai, auth, db
-from ideapool.ai import evaluator
+from ideapool.ai import evaluator, milestones
 from ideapool.ai.evaluator import CRITERIA, StoredAnalysis
 from ideapool.models import COMMENT_REQUIRED, REVIEWER_DECISIONS, Status
 from ideapool.views import groups as groups_view
+from ideapool.views import milestones_view
 from ideapool.views.common import fmt_ts, render_comments, render_history, show_flash, status_badge
 
 NO_CHANGE = "Keep current status"
@@ -170,8 +171,9 @@ def _detail(idea: dict, user: str, overlaps_with: list[str], group: dict | None 
     left, right = st.columns([3, 2], gap="large")
     with left:
         _ai_header(idea, stored)
-        t_idea, t_eval, t_dup, t_sugg = st.tabs(
-            ["📄 Idea", "🤖 AI evaluation", "🔁 Duplicates & overlap", "💡 Improvement suggestions"]
+        t_idea, t_eval, t_dup, t_sugg, t_ms = st.tabs(
+            ["📄 Idea", "🤖 AI evaluation", "🔁 Duplicates & overlap", "💡 Improvement suggestions",
+             "🏁 Milestones"]
         )
         with t_idea:
             st.markdown(f"**Description**  \n{idea['description']}")
@@ -188,6 +190,8 @@ def _detail(idea: dict, user: str, overlaps_with: list[str], group: dict | None 
             for tab in (t_eval, t_dup, t_sugg):
                 with tab:
                     st.info("No AI analysis yet. See the message above.")
+        with t_ms:
+            _milestones(idea, user)
 
     with right:
         _decision_form(idea, user)
@@ -331,29 +335,65 @@ def _revisions(idea: dict) -> None:
 
 
 
+def _milestones(idea: dict, user: str) -> None:
+    """Milestones tab: define AI milestones once the idea is approved, then track them."""
+    if idea["status"] != Status.APPROVED:
+        st.info("Milestones can be defined once the idea is **Approved**.")
+        return
+    items = db.list_milestones(idea["id"])
+    if items:
+        milestones_view.render_list(items, user)
+        started = any(m["status"] != db.MILESTONE_STATUSES[0] for m in items)
+        clicked = st.button(
+            "🔄 Regenerate milestones", key=f"milestones_{idea['id']}", type="tertiary", disabled=started,
+            help="Work has started, so the milestones can't be regenerated." if started
+            else "Replace these milestones with a new AI-generated set.",
+        )
+    else:
+        st.caption("The idea is approved. Let the AI break it into 4-5 delivery milestones.")
+        clicked = st.button("🏁 Define Milestones", key=f"milestones_{idea['id']}", type="primary")
+    if clicked:
+        try:
+            with st.spinner("🤖 Defining milestones…"):
+                result = milestones.define_milestones(idea["id"], user)
+        except (ai.AIError, db.MilestoneError) as e:
+            st.error(f"Couldn't define milestones: {e}")
+            return
+        st.session_state.flash = f"{len(result)} milestones defined for {idea['id']}."
+        st.rerun()
+
+
 def _decision_form(idea: dict, user: str) -> None:
+    locked = idea["status"] == Status.APPROVED  # Approved is final
     options = [NO_CHANGE, *(s for s in REVIEWER_DECISIONS if s != idea["status"])]
     with st.form(f"decision_{idea['id']}", clear_on_submit=True, border=True):
         st.markdown("##### Review decision")
-        decision = st.selectbox("Move to", options)
+        if locked:
+            st.caption("🔒 This idea is approved, so its status can no longer be changed. "
+                       "You can still add comments.")
+            decision = NO_CHANGE
+        else:
+            decision = st.selectbox("Move to", options)
         comment = st.text_area("Comment for the submitter", height=100, placeholder="Your feedback…")
         if not st.form_submit_button("Save", type="primary"):
             return
 
     comment = comment.strip()
     if decision == NO_CHANGE and not comment:
-        st.warning("Add a comment or choose a new status.")
+        st.warning("Add a comment first." if locked else "Add a comment or choose a new status.")
         return
     if decision in COMMENT_REQUIRED and not comment:
         st.warning(f"Please add a comment explaining why the idea is **{decision}**.")
         return
 
+    if decision != NO_CHANGE:
+        try:
+            db.update_status(idea["id"], Status(decision), user)
+        except db.StatusLockedError as e:
+            st.error(str(e))
+            return
     if comment:
         db.add_comment(idea["id"], user, comment)
-    if decision != NO_CHANGE:
-        db.update_status(idea["id"], Status(decision), user)
-        st.session_state.flash = f"{idea['id']} moved to {decision}."
-    else:
-        st.session_state.flash = "Comment added."
+    st.session_state.flash = f"{idea['id']} moved to {decision}." if decision != NO_CHANGE else "Comment added."
     st.session_state.queue_ver = st.session_state.get("queue_ver", 0) + 1
     st.rerun()

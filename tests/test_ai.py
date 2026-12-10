@@ -1,7 +1,7 @@
 import pytest
 
-from ideapool import ai, config, db
-from ideapool.ai import evaluator
+from idealoop import ai, config, db
+from idealoop.ai import evaluator
 
 
 def test_analysis_is_stored_and_cleaned(temp_db, fake_ai):
@@ -87,7 +87,7 @@ class _FakeGenAI:
 
 def _gemini(monkeypatch, script):
     from types import SimpleNamespace
-    from ideapool.ai import gemini_provider
+    from idealoop.ai import gemini_provider
     monkeypatch.setattr(gemini_provider, "RETRY_DELAY_S", 0)
     p = gemini_provider.GeminiProvider("k", "main", ["backup"])
     fake = _FakeGenAI(script)
@@ -97,7 +97,7 @@ def _gemini(monkeypatch, script):
 
 def test_gemini_retries_then_falls_back(monkeypatch):
     from types import SimpleNamespace
-    from ideapool.ai.schemas import CriterionScore
+    from idealoop.ai.schemas import CriterionScore
     ok = SimpleNamespace(parsed=CriterionScore(score=5, rationale="r"), text="")
     p, fake = _gemini(monkeypatch, {"main": [503, 503], "backup": [ok]})
     assert p.generate("s", "p", CriterionScore).score == 5
@@ -106,7 +106,7 @@ def test_gemini_retries_then_falls_back(monkeypatch):
 
 
 def test_gemini_all_busy_gives_friendly_error(monkeypatch):
-    from ideapool.ai.schemas import CriterionScore
+    from idealoop.ai.schemas import CriterionScore
     p, _ = _gemini(monkeypatch, {"main": [503, 503], "backup": [429]})
     with pytest.raises(ai.AIError, match="quota"):
         p.generate("s", "p", CriterionScore)
@@ -114,7 +114,7 @@ def test_gemini_all_busy_gives_friendly_error(monkeypatch):
 
 def test_gemini_network_error_falls_back(monkeypatch):
     from types import SimpleNamespace
-    from ideapool.ai.schemas import CriterionScore
+    from idealoop.ai.schemas import CriterionScore
     ok = SimpleNamespace(parsed=CriterionScore(score=4, rationale="r"), text="")
     p, fake = _gemini(monkeypatch, {"main": [], "backup": [ok]})
 
@@ -139,7 +139,7 @@ def test_overlaps_only_across_submitters(temp_db):
 
 def test_old_cross_team_matches_are_hidden(temp_db):
     """Analyses saved before the team rule may hold other teams' ideas: they are not shown."""
-    from ideapool.ai.schemas import DuplicateMatch
+    from idealoop.ai.schemas import DuplicateMatch
     stored = evaluator.analyze_idea("IDEA-001")
     stored.analysis.duplicates.append(DuplicateMatch(
         idea_id="IDEA-003", similarity=70, relationship="overlapping", overlap="x", recommendation="y"))

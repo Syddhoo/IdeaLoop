@@ -68,3 +68,14 @@ class GroupSummary(BaseModel):
     idea_roles: list[IdeaRole]
     combined_approach: str
     next_steps: list[str]
+
+
+class Milestone(BaseModel):
+    title: str
+    description: str
+    done_when: str
+    duration: str
+
+
+class MilestonePlan(BaseModel):
+    milestones: list[Milestone]

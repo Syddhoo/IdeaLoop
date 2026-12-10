@@ -1,5 +1,5 @@
-from ideapool import db
-from ideapool.models import IdeaInput, Status
+from idealoop import db
+from idealoop.models import IdeaInput, Status
 
 
 def test_seed_loads_sample_ideas(temp_db):
@@ -40,7 +40,7 @@ def test_revise_only_in_needs_revision_and_by_owner(temp_db):
 
 
 def test_revise_clears_old_analysis_and_keeps_its_score(temp_db):
-    from ideapool.ai import evaluator
+    from idealoop.ai import evaluator
     evaluator.analyze_idea("IDEA-001")
     db.update_status("IDEA-001", Status.NEEDS_REVISION, "Reviewer_1")
     db.revise_idea("IDEA-001", "Submitter_1", "New description with more detail.")

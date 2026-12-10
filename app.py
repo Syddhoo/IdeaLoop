@@ -1,4 +1,4 @@
-"""IdeaPool - Streamlit entry point.
+"""IdeaLoop - Streamlit entry point.
 
 Run with:  streamlit run app.py
 
@@ -7,10 +7,10 @@ reviewer view based on the username prefix.
 """
 import streamlit as st
 
-from ideapool import auth, db
-from ideapool.views import landing, reviewer, submitter
+from idealoop import auth, config, db
+from idealoop.views import landing, reviewer, submitter
 
-st.set_page_config(page_title="IdeaPool", page_icon="💡", layout="wide")
+st.set_page_config(page_title=config.APP_NAME, page_icon=str(config.LOGO_MARK_PATH), layout="wide")
 
 
 @st.cache_resource
@@ -30,7 +30,7 @@ if not role:
     st.stop()
 
 with st.sidebar:
-    st.markdown("### 💡 IdeaPool")
+    st.image(str(config.LOGO_PATH), width=120)
     st.markdown(f"Signed in as **{user}**  \n:gray[{role.title()}]")
     assignments = auth.load_assignments()
     if role == auth.ROLE_REVIEWER:

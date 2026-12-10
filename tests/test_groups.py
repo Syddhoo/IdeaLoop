@@ -1,7 +1,7 @@
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from ideapool import db
+from idealoop import db
 from tests.test_app import APP, _login
 
 
@@ -110,7 +110,7 @@ def test_group_button_on_ai_match(temp_db):
 # --- AI group summary ---------------------------------------------------------------
 
 def test_group_summary_generated_and_refreshed(temp_db, fake_ai):
-    from ideapool.ai import group_summary
+    from idealoop.ai import group_summary
     db.create_group("Staging", ["IDEA-001", "IDEA-002"], "Reviewer_1")
     [g] = db.list_groups(["IDEA-001"])
     s = group_summary.summarize_group(g)
@@ -144,7 +144,7 @@ def test_reviewer_and_submitters_see_group_summary(temp_db, fake_ai):
 
 
 def test_revision_refreshes_group_summary(temp_db, fake_ai):
-    from ideapool.ai import group_summary
+    from idealoop.ai import group_summary
     db.create_group("Staging", ["IDEA-001", "IDEA-002"], "Reviewer_1")
     [g] = db.list_groups(["IDEA-001"])
     group_summary.summarize_group(g)
@@ -159,8 +159,8 @@ def test_revision_refreshes_group_summary(temp_db, fake_ai):
 
 
 def test_group_summary_ai_failure(temp_db, monkeypatch):
-    from ideapool import ai
-    from ideapool.ai import group_summary
+    from idealoop import ai
+    from idealoop.ai import group_summary
 
     def broken():
         raise ai.AIError("Gemini is busy")
@@ -173,7 +173,7 @@ def test_group_summary_ai_failure(temp_db, monkeypatch):
 
 
 def test_overlapping_ideas_share_a_marker_in_picker(temp_db):
-    from ideapool.ai import evaluator
+    from idealoop.ai import evaluator
     evaluator.analyze_idea("IDEA-001")    # fake AI: IDEA-002 overlaps
     at = _login("Reviewer_1")
     options = at.multiselect[0].options
@@ -184,8 +184,8 @@ def test_overlapping_ideas_share_a_marker_in_picker(temp_db):
 
 
 def test_cross_team_match_not_shown_to_reviewer(temp_db):
-    from ideapool.ai import evaluator
-    from ideapool.ai.schemas import DuplicateMatch
+    from idealoop.ai import evaluator
+    from idealoop.ai.schemas import DuplicateMatch
     stored = evaluator.analyze_idea("IDEA-001")
     stored.analysis.duplicates = [DuplicateMatch(idea_id="IDEA-003", similarity=70,
                                                  relationship="overlapping", overlap="x", recommendation="y")]

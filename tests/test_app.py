@@ -3,7 +3,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from ideapool import db
+from idealoop import db
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 
@@ -19,7 +19,8 @@ def _login(user: str) -> AppTest:
 
 def test_landing_lists_users(temp_db):
     at = AppTest.from_file(APP, default_timeout=30).run()
-    assert at.title[0].value == "💡 IdeaPool"
+    assert not at.exception
+    assert any("Submit ideas" in m.value for m in at.markdown)
     assert "Reviewer_2" in at.selectbox[0].options[-1]
 
 
@@ -90,8 +91,8 @@ def test_analyze_all(temp_db, fake_ai):
 
 
 def test_ai_failure_is_shown_not_crashing(temp_db, monkeypatch):
-    from ideapool import ai
-    from ideapool.ai import evaluator
+    from idealoop import ai
+    from idealoop.ai import evaluator
 
     def broken():
         raise ai.AINotConfiguredError("GEMINI_API_KEY is not set")
@@ -102,7 +103,7 @@ def test_ai_failure_is_shown_not_crashing(temp_db, monkeypatch):
 
 
 def test_submitter_edits_and_resubmits(temp_db, fake_ai):
-    from ideapool.ai import evaluator
+    from idealoop.ai import evaluator
     evaluator.analyze_idea("IDEA-001")
     db.update_status("IDEA-001", "Needs Revision", "Reviewer_1")
     fake_ai.calls.clear()
@@ -127,8 +128,8 @@ def test_submitter_edits_and_resubmits(temp_db, fake_ai):
 
 
 def test_resubmit_when_ai_is_down(temp_db, monkeypatch):
-    from ideapool import ai
-    from ideapool.ai import evaluator
+    from idealoop import ai
+    from idealoop.ai import evaluator
 
     def broken():
         raise ai.AIError("Gemini is busy")
@@ -151,7 +152,7 @@ def test_reviewer_sees_revision(temp_db):
 
 
 def test_overlap_tags_for_reviewer_only(temp_db):
-    from ideapool.ai import evaluator
+    from idealoop.ai import evaluator
     evaluator.analyze_idea("IDEA-001")
 
     at = _login("Reviewer_1")
