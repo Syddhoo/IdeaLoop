@@ -129,3 +129,19 @@ def test_gemini_network_error_falls_back(monkeypatch):
     fake.generate_content = generate_content
     assert p.generate("s", "p", CriterionScore).score == 4
     assert fake.calls == ["main", "backup"]
+
+
+def test_overlaps_only_across_submitters(temp_db):
+    # The fake AI reports IDEA-002 (Submitter_2) and IDEA-001 (Submitter_1) as duplicates.
+    evaluator.analyze_idea("IDEA-006")   # by Submitter_2
+    overlaps = evaluator.cross_submitter_overlaps()
+    assert overlaps["IDEA-006"] == ["IDEA-001"]        # IDEA-002 is the same submitter: no tag
+    assert overlaps["IDEA-001"] == ["IDEA-006"]        # tagged both ways
+    assert "IDEA-002" not in overlaps
+
+
+def test_overlaps_from_links(temp_db):
+    db.add_link("IDEA-003", "IDEA-001", "overlapping", "Reviewer_2")
+    db.add_link("IDEA-004", "IDEA-007", "related", "Reviewer_2")   # "related" is not an overlap
+    overlaps = evaluator.cross_submitter_overlaps()
+    assert overlaps == {"IDEA-001": ["IDEA-003"], "IDEA-003": ["IDEA-001"]}

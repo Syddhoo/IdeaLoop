@@ -31,6 +31,7 @@ def render(user: str) -> None:
     )
 
     ideas = db.list_ideas(assigned)
+    overlaps = evaluator.cross_submitter_overlaps()
     count = lambda *s: sum(i["status"] in s for i in ideas)  # noqa: E731
     cols = st.columns(5)
     cols[0].metric("Total", len(ideas))
@@ -61,6 +62,7 @@ def render(user: str) -> None:
                 "Submitter": [i["submitter"] for i in shown],
                 "Department": [i["department"] for i in shown],
                 "Status": [i["status"] + (" ✏️" if i["revision_count"] else "") for i in shown],
+                "Overlaps with": [overlaps.get(i["id"], []) for i in shown],
                 "AI score": [i["ai_score"] for i in shown],
                 "AI suggests": [i["ai_recommendation"] or "" for i in shown],
                 "Submitted": [fmt_ts(i["created_at"]) for i in shown],
@@ -75,6 +77,10 @@ def render(user: str) -> None:
             df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
             key=f"queue_{flt}_{st.session_state.get('queue_ver', 0)}",
             column_config={
+                "Overlaps with": st.column_config.ListColumn(
+                    "Overlaps with",
+                    help="Ideas from other submitters that the AI (or a reviewer link) found overlapping.",
+                ),
                 "AI score": st.column_config.ProgressColumn(
                     "AI score", min_value=0, max_value=10, format="%.1f",
                     help="Weighted AI score out of 10. Empty until analyzed.",
@@ -88,7 +94,7 @@ def render(user: str) -> None:
     idea = next((i for i in ideas if i["id"] == selected), None)
     if idea:
         st.divider()
-        _detail(idea, user)
+        _detail(idea, user, overlaps.get(idea["id"], []))
 
 
 # --- AI runs ------------------------------------------------------------------------
@@ -129,16 +135,19 @@ def _analyze_many(ideas: list[dict]) -> None:
 
 # --- Idea detail --------------------------------------------------------------------
 
-def _detail(idea: dict, user: str) -> None:
+def _detail(idea: dict, user: str, overlaps_with: list[str]) -> None:
     st.subheader(idea["title"])
     st.markdown(
         f"`{idea['id']}` · by **{idea['submitter']}** · {idea['department']}"
         f" · submitted {fmt_ts(idea['created_at'])} · {status_badge(idea['status'])}"
     )
+    if overlaps_with:
+        st.markdown(" ".join(f":orange-badge[🔁 Overlaps with {other}]" for other in overlaps_with))
 
     stored = evaluator.get_analysis(idea["id"])
     if stored is None and idea["id"] not in _ai_errors():
-        stored = _run_analysis(idea["id"])
+        if _run_analysis(idea["id"]):
+            st.rerun()  # refresh the queue's AI score and overlap tags too
 
     left, right = st.columns([3, 2], gap="large")
     with left:

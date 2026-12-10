@@ -6,6 +6,7 @@ so it is transparent and reproducible rather than a number the model makes up.
 """
 import json
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 
 from ideapool import db
@@ -19,6 +20,8 @@ CRITERIA = {
     "cost_effort": ("Cost / effort", 0.15, "cheap and quick to deliver"),
     "strategic_alignment": ("Strategic alignment", 0.25, "supports company priorities"),
 }
+# Relationships that count as an overlap for the "Overlaps with" tag ("related" does not).
+OVERLAP_RELATIONSHIPS = {"duplicate", "overlapping"}
 MIN_SIMILARITY = 30          # drop weaker matches the model reports
 MAX_CANDIDATES = 25          # cap on other ideas sent for duplicate detection
 
@@ -166,3 +169,29 @@ def reverse_matches(idea_id: str) -> list[tuple[str, DuplicateMatch]]:
             if d.idea_id == idea_id:
                 found.append((row["idea_id"], d))
     return sorted(found, key=lambda x: x[1].similarity, reverse=True)
+
+
+def cross_submitter_overlaps() -> dict[str, list[str]]:
+    """Map each idea id to the ids of *other submitters'* ideas it overlaps with.
+
+    Sources: stored AI analyses (in either direction, so an idea is tagged even if only
+    the other idea's analysis found the overlap) and reviewer links. Only "duplicate"
+    and "overlapping" count; ideas by the same submitter are never tagged.
+    """
+    ideas = {i["id"]: i for i in db.list_all_ideas()}
+    pairs: dict[str, set[str]] = defaultdict(set)
+
+    def add(a: str, b: str) -> None:
+        if a != b and a in ideas and b in ideas \
+                and ideas[a]["submitter"].lower() != ideas[b]["submitter"].lower():
+            pairs[a].add(b)
+            pairs[b].add(a)
+
+    for row in db.list_analyses():
+        for d in _from_row(row).analysis.duplicates:
+            if d.relationship in OVERLAP_RELATIONSHIPS:
+                add(row["idea_id"], d.idea_id)
+    for link in db.list_all_links():
+        if link["relationship"] in OVERLAP_RELATIONSHIPS:
+            add(link["idea_a"], link["idea_b"])
+    return {idea_id: sorted(others) for idea_id, others in pairs.items()}

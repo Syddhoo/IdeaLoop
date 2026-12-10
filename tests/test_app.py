@@ -155,3 +155,21 @@ def test_reviewer_sees_revision(temp_db):
     assert "IDEA-001" in at.dataframe[0].value["ID"].tolist()
     assert any("✏️" in s for s in at.dataframe[0].value["Status"])
     assert any("revised by Submitter_1" in i.value for i in at.info)
+
+
+def test_overlap_tags_for_reviewer_only(temp_db):
+    from ideapool.ai import evaluator
+    evaluator.analyze_idea("IDEA-001")
+
+    at = _login("Reviewer_1")
+    df = at.dataframe[0].value.set_index("ID")
+    assert list(df.loc["IDEA-001", "Overlaps with"]) == ["IDEA-002"]
+    assert list(df.loc["IDEA-002", "Overlaps with"]) == ["IDEA-001"]
+    assert list(df.loc["IDEA-005", "Overlaps with"]) == []
+
+    at.session_state["selected_idea"] = "IDEA-002"
+    at.run()
+    assert any("Overlaps with IDEA-001" in m.value for m in at.markdown)
+
+    sub = _login("Submitter_1")
+    assert not any("Overlaps" in m.value for m in sub.markdown)

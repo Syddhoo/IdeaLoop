@@ -314,3 +314,9 @@ def list_links(idea_id: str) -> list[dict]:
             (idea_id, idea_id, idea_id),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def list_all_links() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM idea_links").fetchall()
+    return [dict(r) for r in rows]
