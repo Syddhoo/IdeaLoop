@@ -53,3 +53,18 @@ class IdeaAnalysis(BaseModel):
     evaluation: Evaluation
     suggestions: Suggestions
     duplicates: list[DuplicateMatch]
+
+
+class IdeaRole(BaseModel):
+    idea_id: str
+    contribution: str
+
+
+class GroupSummary(BaseModel):
+    """AI summary of a group of related ideas. Read by the reviewer AND the submitters."""
+    suggested_title: str
+    summary: str
+    shared_problem: str
+    idea_roles: list[IdeaRole]
+    combined_approach: str
+    next_steps: list[str]

@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-from ideapool import db
+from ideapool import auth, db
 from ideapool.ai import AIProvider, get_provider
 from ideapool.ai.schemas import DuplicateMatch, Evaluation, IdeaAnalysis
 
@@ -62,7 +62,7 @@ that genuinely overlap (same problem, same solution, or same users and workflow)
 - relationship: "duplicate" (essentially the same idea), "overlapping" (same problem, different \
 approach or scope) or "related" (complementary; could share work or components).
 - overlap: one or two sentences on specifically how they overlap and how they differ.
-- recommendation: one sentence - merge them, link and coordinate, or keep separate - and why.
+- recommendation: one sentence - merge them, group and coordinate, or keep separate - and why.
 Return an empty list if nothing overlaps. Never list the idea being analyzed."""
 
 
@@ -123,7 +123,10 @@ def analyze_idea(idea_id: str, provider: AIProvider | None = None) -> StoredAnal
     idea = db.get_idea(idea_id)
     if idea is None:
         raise ValueError(f"Unknown idea {idea_id}")
-    candidates = select_candidates(idea, db.list_all_ideas())
+    # Only compare with ideas from the same reviewer's submitters.
+    team = team_of(idea["submitter"])
+    pool = [p for p in db.list_all_ideas() if p["submitter"].lower() in team]
+    candidates = select_candidates(idea, pool)
     provider = provider or get_provider()
 
     analysis = provider.generate(SYSTEM_PROMPT, build_prompt(idea, candidates), IdeaAnalysis)
@@ -159,11 +162,37 @@ def get_analysis(idea_id: str) -> StoredAnalysis | None:
     return _from_row(row) if row else None
 
 
+def team_of(submitter: str, assignments: dict[str, list[str]] | None = None) -> set[str]:
+    """Lower-cased submitters who share this submitter's reviewer (including the submitter).
+
+    Duplicate detection and overlap tags only ever relate ideas within one such team,
+    because a reviewer can only act on (e.g. group) ideas from their own submitters.
+    """
+    assignments = auth.load_assignments() if assignments is None else assignments
+    reviewer = auth.reviewer_for_submitter(submitter, assignments)
+    team = auth.submitters_for_reviewer(reviewer, assignments) if reviewer else []
+    return {s.lower() for s in team} | {submitter.lower()}
+
+
+def visible_matches(idea: dict, stored: StoredAnalysis) -> list[DuplicateMatch]:
+    """The stored matches that are in the idea's team (older analyses may hold others)."""
+    team = team_of(idea["submitter"])
+    ideas = {i["id"]: i for i in db.list_all_ideas()}
+    return [d for d in stored.analysis.duplicates
+            if d.idea_id in ideas and ideas[d.idea_id]["submitter"].lower() in team]
+
+
 def reverse_matches(idea_id: str) -> list[tuple[str, DuplicateMatch]]:
-    """Other ideas whose own analysis flagged overlap with this idea (e.g. newer submissions)."""
+    """Other ideas in the same team whose own analysis flagged overlap with this idea."""
+    idea = db.get_idea(idea_id)
+    if idea is None:
+        return []
+    team = team_of(idea["submitter"])
+    ideas = {i["id"]: i for i in db.list_all_ideas()}
     found = []
     for row in db.list_analyses():
-        if row["idea_id"] == idea_id:
+        src = ideas.get(row["idea_id"])
+        if src is None or src["id"] == idea_id or src["submitter"].lower() not in team:
             continue
         for d in _from_row(row).analysis.duplicates:
             if d.idea_id == idea_id:
@@ -171,27 +200,56 @@ def reverse_matches(idea_id: str) -> list[tuple[str, DuplicateMatch]]:
     return sorted(found, key=lambda x: x[1].similarity, reverse=True)
 
 
-def cross_submitter_overlaps() -> dict[str, list[str]]:
-    """Map each idea id to the ids of *other submitters'* ideas it overlaps with.
+def overlap_map(cross_submitter_only: bool = False) -> dict[str, list[str]]:
+    """Map each idea id to the ids of ideas it overlaps with, within the same reviewer team.
 
-    Sources: stored AI analyses (in either direction, so an idea is tagged even if only
-    the other idea's analysis found the overlap) and reviewer links. Only "duplicate"
-    and "overlapping" count; ideas by the same submitter are never tagged.
+    Source: stored AI analyses, in either direction (an idea is tagged even if only the
+    other idea's analysis found the overlap). Only "duplicate" and "overlapping" count.
+    With cross_submitter_only, pairs by the same submitter are left out.
     """
+    assignments = auth.load_assignments()
     ideas = {i["id"]: i for i in db.list_all_ideas()}
     pairs: dict[str, set[str]] = defaultdict(set)
 
     def add(a: str, b: str) -> None:
-        if a != b and a in ideas and b in ideas \
-                and ideas[a]["submitter"].lower() != ideas[b]["submitter"].lower():
-            pairs[a].add(b)
-            pairs[b].add(a)
+        if a == b or a not in ideas or b not in ideas:
+            return
+        sa, sb = ideas[a]["submitter"].lower(), ideas[b]["submitter"].lower()
+        if sb not in team_of(sa, assignments) or (cross_submitter_only and sa == sb):
+            return
+        pairs[a].add(b)
+        pairs[b].add(a)
 
     for row in db.list_analyses():
         for d in _from_row(row).analysis.duplicates:
             if d.relationship in OVERLAP_RELATIONSHIPS:
                 add(row["idea_id"], d.idea_id)
-    for link in db.list_all_links():
-        if link["relationship"] in OVERLAP_RELATIONSHIPS:
-            add(link["idea_a"], link["idea_b"])
     return {idea_id: sorted(others) for idea_id, others in pairs.items()}
+
+
+def cross_submitter_overlaps() -> dict[str, list[str]]:
+    """Overlaps between different submitters' ideas (used for the "Overlaps with" tags)."""
+    return overlap_map(cross_submitter_only=True)
+
+
+def overlap_clusters(idea_ids: list[str]) -> list[list[str]]:
+    """Sets of mutually connected overlapping ideas among `idea_ids` (2+ ideas each),
+    ordered by their first idea id. Used to color-label ideas when grouping."""
+    allowed = set(idea_ids)
+    graph = overlap_map()
+    seen: set[str] = set()
+    clusters = []
+    for start in sorted(allowed):
+        if start in seen or start not in graph:
+            continue
+        stack, component = [start], set()
+        while stack:
+            node = stack.pop()
+            if node in component:
+                continue
+            component.add(node)
+            stack.extend(n for n in graph.get(node, []) if n in allowed and n not in component)
+        seen |= component
+        if len(component) > 1:
+            clusters.append(sorted(component))
+    return clusters

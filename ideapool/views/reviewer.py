@@ -6,6 +6,7 @@ from ideapool import ai, auth, db
 from ideapool.ai import evaluator
 from ideapool.ai.evaluator import CRITERIA, StoredAnalysis
 from ideapool.models import COMMENT_REQUIRED, REVIEWER_DECISIONS, Status
+from ideapool.views import groups as groups_view
 from ideapool.views.common import fmt_ts, render_comments, render_history, show_flash, status_badge
 
 NO_CHANGE = "Keep current status"
@@ -40,6 +41,18 @@ def render(user: str) -> None:
     cols[3].metric("Approved", count(Status.APPROVED))
     cols[4].metric("Needs revision / Parked", count(Status.NEEDS_REVISION, Status.PARKED))
 
+    groups = db.list_groups([i["id"] for i in ideas])
+    group_of = {m["id"]: g for g in groups for m in g["members"]}
+
+    # Tab labels stay constant so the selected tab survives reruns.
+    tab_queue, tab_groups = st.tabs(["📋 Queue", "🗂️ Groups"])
+    with tab_queue:
+        _queue(user, ideas, overlaps, group_of)
+    with tab_groups:
+        groups_view.render(user, ideas, groups)
+
+
+def _queue(user: str, ideas: list[dict], overlaps: dict[str, list[str]], group_of: dict[str, dict]) -> None:
     f_col, b_col = st.columns([4, 1], vertical_alignment="bottom")
     with f_col:
         flt = st.segmented_control(
@@ -62,6 +75,7 @@ def render(user: str) -> None:
                 "Submitter": [i["submitter"] for i in shown],
                 "Department": [i["department"] for i in shown],
                 "Status": [i["status"] + (" ✏️" if i["revision_count"] else "") for i in shown],
+                "Group": [group_of[i["id"]]["name"] if i["id"] in group_of else "" for i in shown],
                 "Overlaps with": [overlaps.get(i["id"], []) for i in shown],
                 "AI score": [i["ai_score"] for i in shown],
                 "AI suggests": [i["ai_recommendation"] or "" for i in shown],
@@ -79,7 +93,7 @@ def render(user: str) -> None:
             column_config={
                 "Overlaps with": st.column_config.ListColumn(
                     "Overlaps with",
-                    help="Ideas from other submitters that the AI (or a reviewer link) found overlapping.",
+                    help="Ideas from other submitters that the AI found duplicate or overlapping.",
                 ),
                 "AI score": st.column_config.ProgressColumn(
                     "AI score", min_value=0, max_value=10, format="%.1f",
@@ -94,7 +108,7 @@ def render(user: str) -> None:
     idea = next((i for i in ideas if i["id"] == selected), None)
     if idea:
         st.divider()
-        _detail(idea, user, overlaps.get(idea["id"], []))
+        _detail(idea, user, overlaps.get(idea["id"], []), group_of.get(idea["id"]))
 
 
 # --- AI runs ------------------------------------------------------------------------
@@ -135,14 +149,18 @@ def _analyze_many(ideas: list[dict]) -> None:
 
 # --- Idea detail --------------------------------------------------------------------
 
-def _detail(idea: dict, user: str, overlaps_with: list[str]) -> None:
+def _detail(idea: dict, user: str, overlaps_with: list[str], group: dict | None = None) -> None:
     st.subheader(idea["title"])
     st.markdown(
         f"`{idea['id']}` · by **{idea['submitter']}** · {idea['department']}"
         f" · submitted {fmt_ts(idea['created_at'])} · {status_badge(idea['status'])}"
     )
-    if overlaps_with:
-        st.markdown(" ".join(f":orange-badge[🔁 Overlaps with {other}]" for other in overlaps_with))
+    badges = [f":orange-badge[🔁 Overlaps with {other}]" for other in overlaps_with]
+    if group:
+        others = ", ".join(m["id"] for m in group["members"] if m["id"] != idea["id"])
+        badges.insert(0, f":violet-badge[🗂️ {group['name']}] :gray[grouped with {others}]")
+    if badges:
+        st.markdown(" ".join(badges))
 
     stored = evaluator.get_analysis(idea["id"])
     if stored is None and idea["id"] not in _ai_errors():
@@ -159,7 +177,6 @@ def _detail(idea: dict, user: str, overlaps_with: list[str]) -> None:
             st.markdown(f"**Description**  \n{idea['description']}")
             st.markdown(f"**Expected impact**  \n{idea['expected_impact']}")
             _revisions(idea)
-            _linked_ideas(idea)
         if stored:
             with t_eval:
                 _evaluation(stored, _score_before_revision(idea["id"], stored))
@@ -234,14 +251,16 @@ def _evaluation(stored: StoredAnalysis, previous_score: float | None = None) -> 
 
 
 def _duplicates(idea: dict, stored: StoredAnalysis, user: str) -> None:
-    newer = db.count_ideas_created_after(stored.created_at)
+    team = sorted(evaluator.team_of(idea["submitter"]))
+    st.caption("Compared with ideas from your submitters only.")
+    newer = db.count_ideas_created_after(stored.created_at, team)
     if newer:
         st.info(f"{newer} idea(s) were submitted after this analysis. Click **Re-run AI** to include them.")
 
-    linked = {link["other_id"] for link in db.list_links(idea["id"])}
-    matches = stored.analysis.duplicates
+    my_group = db.group_id_of(idea["id"])
+    matches = evaluator.visible_matches(idea, stored)
     if not matches:
-        st.success("No overlapping ideas found in the pool.")
+        st.success("No overlapping ideas found among your submitters' ideas.")
     for m in matches:
         other = db.get_idea(m.idea_id)
         if other is None:  # idea was deleted since the analysis
@@ -255,12 +274,16 @@ def _duplicates(idea: dict, stored: StoredAnalysis, user: str) -> None:
             st.progress(m.similarity / 100, text=f"{m.similarity}% overlap")
             st.markdown(f"**How they overlap:** {m.overlap}")
             st.markdown(f"**Suggestion:** {m.recommendation}")
-            if m.idea_id in linked:
-                st.caption("🔗 Linked")
-            elif st.button("🔗 Link these ideas", key=f"link_{idea['id']}_{m.idea_id}"):
-                db.add_link(idea["id"], m.idea_id, m.relationship, user)
-                st.session_state.flash = f"Linked {idea['id']} with {m.idea_id}."
-                st.rerun()
+            if my_group is not None and db.group_id_of(m.idea_id) == my_group:
+                st.caption("🗂️ Already in the same group")
+            elif st.button("🗂️ Group with this idea", key=f"group_{idea['id']}_{m.idea_id}"):
+                try:
+                    st.session_state.flash = db.group_together(idea["id"], m.idea_id, user, idea["title"])
+                except db.GroupError as e:
+                    st.error(str(e))
+                else:
+                    st.session_state.queue_ver = st.session_state.get("queue_ver", 0) + 1
+                    st.rerun()
 
     reverse = [(src, m) for src, m in evaluator.reverse_matches(idea["id"])
                if src not in {d.idea_id for d in matches}]
@@ -306,17 +329,6 @@ def _revisions(idea: dict) -> None:
             st.markdown(f"**Before revision {len(revisions) - n}** :gray[({fmt_ts(r['created_at'])}{score})]")
             st.markdown(f"> {r['old_description']}")
 
-
-def _linked_ideas(idea: dict) -> None:
-    links = db.list_links(idea["id"])
-    if links:
-        st.markdown("**🔗 Linked ideas**")
-        for link in links:
-            st.markdown(
-                f"- `{link['other_id']}` {link['title']} · {link['submitter']} · "
-                f"{status_badge(link['status'])} · {link['relationship']} "
-                f":gray[(linked by {link['created_by']})]"
-            )
 
 
 def _decision_form(idea: dict, user: str) -> None:

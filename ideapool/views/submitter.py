@@ -5,6 +5,7 @@ from pydantic import ValidationError
 from ideapool import ai, auth, db
 from ideapool.ai import evaluator
 from ideapool.models import DEPARTMENTS, FIELD_LABELS, IdeaInput, Status
+from ideapool.views import group_discussion, group_summary_view
 from ideapool.views.common import fmt_ts, render_comments, render_history, show_flash, status_badge
 
 
@@ -16,11 +17,16 @@ def render(user: str) -> None:
     st.title(f"👋 Welcome, {user}")
     st.caption(f"Your ideas are reviewed by **{reviewer}**." if reviewer else "No reviewer assigned to you yet.")
 
-    tab_new, tab_mine = st.tabs(["➕ Submit an idea", f"📋 My ideas ({len(ideas)})"])
+    groups = db.list_groups([i["id"] for i in ideas])
+    tab_new, tab_mine, tab_groups = st.tabs(
+        ["➕ Submit an idea", f"📋 My ideas ({len(ideas)})", f"🗂️ Groups ({len(groups)})"]
+    )
     with tab_new:
         _submit_form(user)
     with tab_mine:
         _my_ideas(ideas)
+    with tab_groups:
+        _my_groups(user, groups)
 
 
 def _submit_form(user: str) -> None:
@@ -136,3 +142,26 @@ def _revise_form(idea: dict) -> None:
             f"{idea['id']} resubmitted. The AI evaluation will be refreshed when your reviewer opens it."
         )
     st.rerun()
+
+
+def _my_groups(user: str, groups: list[dict]) -> None:
+    """Groups the reviewer put this submitter's ideas in, with the AI summary."""
+    if not groups:
+        st.info("None of your ideas are in a group yet. Your reviewer groups related ideas together.")
+        return
+    st.caption(
+        "Your reviewer grouped these related ideas so they can be considered together. "
+        "Each idea keeps its own status. Everyone in the group can use its discussion."
+    )
+    for g in groups:
+        with st.container(border=True):
+            st.markdown(f"#### 🗂️ {g['name']}")
+            st.caption(f"Grouped by {g['created_by']} on {fmt_ts(g['created_at'])}")
+            for m in g["members"]:
+                who = "**you**" if m["submitter"].lower() == user.lower() else m["submitter"]
+                st.markdown(f"- `{m['id']}` **{m['title']}** · {who} · {status_badge(m['status'])}")
+            t_summary, t_chat = st.tabs(["🤖 AI summary", "💬 Discussion"])
+            with t_summary:
+                group_summary_view.render(g)
+            with t_chat:
+                group_discussion.render(g, user)

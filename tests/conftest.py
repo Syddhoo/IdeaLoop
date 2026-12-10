@@ -2,8 +2,9 @@ import pytest
 
 from ideapool import db
 from ideapool.ai import evaluator
+from ideapool.ai import group_summary
 from ideapool.ai.schemas import (
-    CriterionScore, DuplicateMatch, Evaluation, IdeaAnalysis, Suggestions,
+    CriterionScore, DuplicateMatch, Evaluation, GroupSummary, IdeaAnalysis, IdeaRole, Suggestions,
 )
 
 
@@ -17,6 +18,17 @@ class FakeProvider:
 
     def generate(self, system, prompt, schema):
         self.calls.append(prompt)
+        if schema is GroupSummary:
+            ids = [line.split(": ", 1)[1] for line in prompt.splitlines() if line.startswith("ID: ")]
+            return GroupSummary(
+                suggested_title="Unified staging booking",
+                summary="These ideas all tackle staging clashes.",
+                shared_problem="Teams overwrite each other's staging environments.",
+                idea_roles=[IdeaRole(idea_id=i, contribution=f"Adds {i}'s angle.") for i in ids]
+                + [IdeaRole(idea_id="IDEA-999", contribution="Invented.")],
+                combined_approach="Start with one shared booking calendar.",
+                next_steps=["Agree on one tool"],
+            )
         return IdeaAnalysis(
             evaluation=Evaluation(
                 feasibility=CriterionScore(score=8, rationale="Uses existing tools."),
@@ -52,6 +64,7 @@ def fake_ai(monkeypatch):
     """Never call a real AI provider from tests, even if .env has a key."""
     provider = FakeProvider()
     monkeypatch.setattr(evaluator, "get_provider", lambda: provider)
+    monkeypatch.setattr(group_summary, "get_provider", lambda: provider)
     return provider
 
 

@@ -44,9 +44,10 @@ One AI call per idea returns all three results, stored in SQLite (`ai_analyses` 
   with a rationale), a summary and a recommendation (Approve / Needs Revision / Park). The
   overall score is a weighted average computed by the app (35% impact, 25% feasibility,
   25% alignment, 15% cost/effort), not a number the model invents.
-- **Duplicates & overlap**: the idea is compared with the rest of the pool (all reviewers),
+- **Duplicates & overlap**: the idea is compared with the other ideas from the same reviewer's submitters,
   each match has a similarity %, a type (duplicate / overlapping / related), how they overlap,
-  and a merge-or-link suggestion. Reviewers can **link** ideas. Ids the model invents are dropped.
+  and a merge-or-group suggestion. Reviewers can **group** a match with the idea in one click.
+  Ids the model invents are dropped.
 - **Improvement suggestions**: clearer title, MVP scope, risks and edge cases, success metrics,
   open questions.
 
@@ -65,6 +66,33 @@ When a reviewer moves an idea to **Needs Revision**, the submitter can edit its 
 the old description and its AI score are kept in `idea_revisions`, and a new AI analysis runs
 on the new description straight away (or when the reviewer next opens it, if the AI is
 unavailable). Reviewers see a ✏️ in the queue, the previous descriptions, and the score change.
+
+## Groups
+
+Reviewers can group two or more ideas from their own submitters (same or different
+submitters) in the **Groups** tab. Grouping only collects ideas: status, comments and AI
+results are unchanged. Each idea is in at most one group, and removing ideas until fewer
+than two remain dissolves the group. The queue shows a **Group** column and the opened idea
+shows which ideas it is grouped with. In the group pickers, ideas the AI found overlapping share a
+color + letter marker (e.g. 🔵A), with a legend. On an AI duplicate match, **Group with this idea** creates a
+group of the two or adds the idea to an existing group (only for the reviewer's own submitters).
+
+Each group gets an **AI summary** (shared problem, what each idea adds, how they could be combined,
+next steps). It is neutral (no scores) because the group's submitters see it too, in their own
+**Groups** tab, alongside each idea's own status. The summary is regenerated automatically when
+ideas are added or removed or a description is revised; status changes don't trigger it.
+
+**Group discussion.** Each group has a discussion shared by its reviewer and the submitters of
+the ideas currently in it (checked in the database layer). The panel refreshes every 15 seconds.
+
+**Ungrouping archives, it doesn't delete.** Ungroup (or removing ideas until fewer than two are
+left) archives the group: the reviewer can still read it under *Archived groups*, but nobody can
+post. A submitter whose idea is removed loses access to the discussion. The ideas are free to
+join other groups.
+
+Tables: `idea_groups` (with `dissolved_at`), `group_memberships` (membership history; one active
+group per idea), `group_summaries`, `group_comments`. Older databases are
+migrated automatically on startup.
 
 ## Data files
 

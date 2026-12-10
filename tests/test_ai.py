@@ -20,7 +20,9 @@ def test_prompt_contains_idea_and_other_ideas(temp_db, fake_ai):
     evaluator.analyze_idea("IDEA-008")
     prompt = fake_ai.calls[0]
     assert "Title: App Idea" in prompt
-    assert '"id": "IDEA-001"' in prompt and '"id": "IDEA-008"' not in prompt
+    # IDEA-008 is Submitter_4's (Reviewer_2): only Reviewer_2's submitters' ideas are compared.
+    assert '"id": "IDEA-004"' in prompt and '"id": "IDEA-003"' in prompt
+    assert '"id": "IDEA-001"' not in prompt and '"id": "IDEA-008"' not in prompt
 
 
 def test_candidates_prefiltered_for_large_pools():
@@ -37,11 +39,6 @@ def test_reverse_matches(temp_db):
     evaluator.analyze_idea("IDEA-001")
     assert [src for src, _ in evaluator.reverse_matches("IDEA-002")] == ["IDEA-001"]
 
-
-def test_links(temp_db):
-    db.add_link("IDEA-002", "IDEA-001", "duplicate", "Reviewer_1")
-    assert db.list_links("IDEA-001")[0]["other_id"] == "IDEA-002"
-    assert db.list_links("IDEA-002")[0]["other_id"] == "IDEA-001"
 
 
 @pytest.fixture
@@ -140,8 +137,22 @@ def test_overlaps_only_across_submitters(temp_db):
     assert "IDEA-002" not in overlaps
 
 
-def test_overlaps_from_links(temp_db):
-    db.add_link("IDEA-003", "IDEA-001", "overlapping", "Reviewer_2")
-    db.add_link("IDEA-004", "IDEA-007", "related", "Reviewer_2")   # "related" is not an overlap
-    overlaps = evaluator.cross_submitter_overlaps()
-    assert overlaps == {"IDEA-001": ["IDEA-003"], "IDEA-003": ["IDEA-001"]}
+def test_old_cross_team_matches_are_hidden(temp_db):
+    """Analyses saved before the team rule may hold other teams' ideas: they are not shown."""
+    from ideapool.ai.schemas import DuplicateMatch
+    stored = evaluator.analyze_idea("IDEA-001")
+    stored.analysis.duplicates.append(DuplicateMatch(
+        idea_id="IDEA-003", similarity=70, relationship="overlapping", overlap="x", recommendation="y"))
+    db.save_analysis("IDEA-001", "fake", "m", 8.2, "Approve", stored.analysis.model_dump_json())
+    idea = db.get_idea("IDEA-001")
+    assert [m.idea_id for m in evaluator.visible_matches(idea, evaluator.get_analysis("IDEA-001"))] == ["IDEA-002"]
+    assert "IDEA-003" not in evaluator.cross_submitter_overlaps().get("IDEA-001", [])
+    assert evaluator.reverse_matches("IDEA-003") == []
+
+
+def test_overlap_clusters(temp_db):
+    evaluator.analyze_idea("IDEA-001")    # fake AI: IDEA-002 duplicate
+    evaluator.analyze_idea("IDEA-006")    # fake AI: IDEA-002 and IDEA-001 duplicates (same submitter counts)
+    assert evaluator.overlap_clusters(["IDEA-001", "IDEA-002", "IDEA-005", "IDEA-006"]) == [
+        ["IDEA-001", "IDEA-002", "IDEA-006"]]
+    assert evaluator.overlap_clusters(["IDEA-001", "IDEA-005"]) == []

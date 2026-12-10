@@ -81,13 +81,6 @@ def test_reviewer_sees_ai_analysis(temp_db):
     assert any(mt.value == "8.2 / 10" for mt in at.metric)
 
 
-def test_reviewer_links_duplicate(temp_db):
-    at = _open_idea("Reviewer_1", "IDEA-001")
-    next(b for b in at.button if b.label == "🔗 Link these ideas").click().run()
-    assert not at.exception
-    assert db.list_links("IDEA-001")[0]["other_id"] == "IDEA-002"
-
-
 def test_analyze_all(temp_db, fake_ai):
     at = _login("Reviewer_2")
     next(b for b in at.button if b.label.startswith("🤖 Analyze all (4)")).click().run()
