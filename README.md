@@ -29,6 +29,8 @@ Restart the app after changing `.env`.
 
 - **Landing page**: pick a user from the dropdown and click **Enter**. The role comes from the
   username prefix (case-insensitive): `Submitter_*` or `Reviewer_*`.
+  You stay signed in across browser refreshes (the user is kept in the URL, `?user=...`)
+  until you click **Switch user**.
 - **Submitter**: submit an idea (title, department, description, expected impact); see own
   ideas with status, reviewer comments and status history.
 - **Reviewer**: queue of ideas from assigned submitters only, filter by status, open an idea,

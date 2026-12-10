@@ -25,6 +25,7 @@ def render() -> None:
             if st.form_submit_button("Enter", type="primary", width="stretch"):
                 if user:
                     st.session_state.user = user
+                    st.query_params["user"] = user
                     st.rerun()
                 st.warning("Please select a user first.")
         st.caption("Demo mode: no password. Submitters submit ideas; reviewers review them.")

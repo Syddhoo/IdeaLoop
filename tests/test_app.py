@@ -187,3 +187,25 @@ def test_no_ai_status_recommendation(temp_db):
     assert not at.exception
     assert not any(m.label == "AI recommendation" for m in at.metric)
     assert any(m.label == "Overall score" for m in at.metric)
+
+
+def test_refresh_keeps_user_until_switch(temp_db):
+    at = _login("Reviewer_1")
+    assert at.query_params["user"] == "Reviewer_1"
+    fresh = AppTest.from_file(APP, default_timeout=30)                  # a browser refresh:
+    fresh.query_params["user"] = "Reviewer_1"                           # new session, same URL
+    fresh.run()
+    assert not fresh.exception
+    assert not any(s.label == "Who are you?" for s in fresh.selectbox)
+    assert any("Reviewer_1" in m.value for m in fresh.sidebar.markdown)
+
+    next(b for b in fresh.sidebar.button if b.label == "Switch user").click().run()
+    assert any(s.label == "Who are you?" for s in fresh.selectbox)
+    assert "user" not in fresh.query_params
+
+
+def test_unknown_user_in_url_goes_to_landing(temp_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.query_params["user"] = "Reviewer_99"
+    at.run()
+    assert any(s.label == "Who are you?" for s in at.selectbox)

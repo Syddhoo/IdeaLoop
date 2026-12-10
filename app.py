@@ -21,11 +21,16 @@ def _init_db() -> bool:
 
 _init_db()
 
+# The signed-in user also lives in the URL (?user=...), so a browser refresh keeps you
+# on your page until you click "Switch user".
+if "user" not in st.session_state and st.query_params.get("user") in auth.load_users():
+    st.session_state.user = st.query_params["user"]   # only users from users.json
 user = st.session_state.get("user")
 role = auth.get_role(user) if user else None
 
 if not role:
     st.session_state.pop("user", None)
+    st.query_params.clear()
     landing.render()
     st.stop()
 
@@ -39,6 +44,7 @@ with st.sidebar:
         st.caption(f"Reviewer: {auth.reviewer_for_submitter(user, assignments) or 'not assigned'}")
     if st.button("Switch user", width="stretch"):
         st.session_state.clear()
+        st.query_params.clear()
         st.rerun()
 
 if role == auth.ROLE_SUBMITTER:
