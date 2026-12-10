@@ -58,6 +58,14 @@ Code: `ideapool/ai/` - `base.py` (provider interface), `gemini_provider.py`, `cl
 To add another provider, implement `generate(system, prompt, schema)` and register it in
 `ideapool/ai/__init__.py`.
 
+## Revise and resubmit
+
+When a reviewer moves an idea to **Needs Revision**, the submitter can edit its description
+(with an optional note to the reviewer) and resubmit it. The idea goes back to **Submitted**,
+the old description and its AI score are kept in `idea_revisions`, and a new AI analysis runs
+on the new description straight away (or when the reviewer next opens it, if the AI is
+unavailable). Reviewers see a ✏️ in the queue, the previous descriptions, and the score change.
+
 ## Data files
 
 | File | Purpose |

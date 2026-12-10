@@ -60,14 +60,15 @@ def render(user: str) -> None:
                 "Title": [i["title"] for i in shown],
                 "Submitter": [i["submitter"] for i in shown],
                 "Department": [i["department"] for i in shown],
-                "Status": [i["status"] for i in shown],
+                "Status": [i["status"] + (" ✏️" if i["revision_count"] else "") for i in shown],
                 "AI score": [i["ai_score"] for i in shown],
                 "AI suggests": [i["ai_recommendation"] or "" for i in shown],
                 "Submitted": [fmt_ts(i["created_at"]) for i in shown],
                 "💬": [i["comment_count"] for i in shown],
             }
         )
-        st.caption("Click a row to open the idea. The AI analysis runs the first time an idea is opened.")
+        st.caption("Click a row to open the idea. The AI analysis runs the first time an idea is opened."
+                   " ✏️ = revised by the submitter.")
         # The key changes with the filter and after each action, so a stale row
         # selection never points at a different idea.
         event = st.dataframe(
@@ -148,10 +149,11 @@ def _detail(idea: dict, user: str) -> None:
         with t_idea:
             st.markdown(f"**Description**  \n{idea['description']}")
             st.markdown(f"**Expected impact**  \n{idea['expected_impact']}")
+            _revisions(idea)
             _linked_ideas(idea)
         if stored:
             with t_eval:
-                _evaluation(stored)
+                _evaluation(stored, _score_before_revision(idea["id"], stored))
             with t_dup:
                 _duplicates(idea, stored, user)
             with t_sugg:
@@ -192,11 +194,24 @@ def _ai_header(idea: dict, stored: StoredAnalysis | None) -> None:
             st.rerun()
 
 
-def _evaluation(stored: StoredAnalysis) -> None:
+def _score_before_revision(idea_id: str, stored: StoredAnalysis) -> float | None:
+    """AI score of the previous description, if this analysis is of a revised description."""
+    revisions = db.list_revisions(idea_id)
+    if revisions and revisions[0]["previous_ai_score"] is not None \
+            and stored.created_at >= revisions[0]["created_at"]:
+        return revisions[0]["previous_ai_score"]
+    return None
+
+
+def _evaluation(stored: StoredAnalysis, previous_score: float | None = None) -> None:
     ev = stored.analysis.evaluation
     icon, _ = RECOMMENDATION_STYLE[ev.recommendation]
     c1, c2 = st.columns(2)
-    c1.metric("Overall score", f"{stored.overall_score:.1f} / 10")
+    delta = None if previous_score is None else round(stored.overall_score - previous_score, 1)
+    c1.metric(
+        "Overall score", f"{stored.overall_score:.1f} / 10", delta=delta,
+        help=None if delta is None else f"Change since the revision (previous score {previous_score:.1f}).",
+    )
     c2.metric("AI recommendation", f"{icon} {ev.recommendation}")
     st.markdown(ev.summary)
     st.caption(f"Why: {ev.recommendation_reason}")
@@ -265,6 +280,22 @@ def _suggestions(idea: dict, stored: StoredAnalysis) -> None:
         if items:
             st.markdown(f"**{heading}**\n" + "\n".join(f"- {item}" for item in items))
     st.caption("Tip: copy useful suggestions into a comment so the submitter sees them.")
+
+
+def _revisions(idea: dict) -> None:
+    revisions = db.list_revisions(idea["id"])
+    if not revisions:
+        return
+    latest = revisions[0]
+    st.info(
+        f"✏️ Description revised by {latest['edited_by']} on {fmt_ts(latest['created_at'])}"
+        + (f" ({len(revisions)} revisions)." if len(revisions) > 1 else ".")
+    )
+    with st.expander("Previous descriptions"):
+        for n, r in enumerate(revisions):
+            score = "" if r["previous_ai_score"] is None else f" · AI score then: {r['previous_ai_score']:.1f}"
+            st.markdown(f"**Before revision {len(revisions) - n}** :gray[({fmt_ts(r['created_at'])}{score})]")
+            st.markdown(f"> {r['old_description']}")
 
 
 def _linked_ideas(idea: dict) -> None:

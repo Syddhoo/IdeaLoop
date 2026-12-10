@@ -2,7 +2,8 @@
 import streamlit as st
 from pydantic import ValidationError
 
-from ideapool import auth, db
+from ideapool import ai, auth, db
+from ideapool.ai import evaluator
 from ideapool.models import DEPARTMENTS, FIELD_LABELS, IdeaInput, Status
 from ideapool.views.common import fmt_ts, render_comments, render_history, show_flash, status_badge
 
@@ -74,12 +75,64 @@ def _my_ideas(ideas: list[dict]) -> None:
                 f"`{idea['id']}` · {idea['department']} · submitted {fmt_ts(idea['created_at'])}"
                 f" · {status_badge(idea['status'])}"
             )
-            if idea["status"] == Status.NEEDS_REVISION:
-                st.warning("Your reviewer asked for changes. See their comments below.")
-            with st.expander(f"Details & reviewer comments ({idea['comment_count']})"):
+            needs_revision = idea["status"] == Status.NEEDS_REVISION
+            if needs_revision:
+                st.warning("Your reviewer asked for changes. Read their comments, then edit and resubmit below.")
+            if idea["revision_count"]:
+                st.caption(f"✏️ Revised {idea['revision_count']} time(s)")
+            with st.expander(f"Details & comments ({idea['comment_count']})", expanded=needs_revision):
                 st.markdown(f"**Description**  \n{idea['description']}")
                 st.markdown(f"**Expected impact**  \n{idea['expected_impact']}")
-                st.markdown("**Reviewer comments**")
+                st.markdown("**Comments**")
                 render_comments(db.list_comments(idea["id"]))
                 st.markdown("**Status history**")
                 render_history(db.list_status_history(idea["id"]))
+            if needs_revision:
+                _revise_form(idea)
+
+
+def _revise_form(idea: dict) -> None:
+    """Edit the description of an idea in Needs Revision and send it back for review."""
+    with st.form(f"revise_{idea['id']}", border=True):
+        st.markdown("##### ✏️ Edit and resubmit")
+        description = st.text_area(
+            "Description *", value=idea["description"], height=180, max_chars=4000,
+            key=f"revise_desc_{idea['id']}",
+        )
+        note = st.text_area(
+            "Note to your reviewer (optional)", height=70, key=f"revise_note_{idea['id']}",
+            placeholder="What did you change?",
+        )
+        if not st.form_submit_button("Resubmit for review", type="primary"):
+            return
+
+    description = description.strip()
+    if description == idea["description"].strip():
+        st.warning("Change the description before resubmitting.")
+        return
+    try:
+        IdeaInput(title=idea["title"], department=idea["department"],
+                  description=description, expected_impact=idea["expected_impact"])
+    except ValidationError as e:
+        for err in e.errors():
+            st.error(f"**{FIELD_LABELS.get(str(err['loc'][0]), err['loc'][0])}**: {err['msg']}")
+        return
+
+    user = idea["submitter"]
+    if not db.revise_idea(idea["id"], user, description):
+        st.error("This idea can no longer be edited (its status changed). Refresh the page.")
+        return
+    if note.strip():
+        db.add_comment(idea["id"], user, note)
+
+    # Re-evaluate right away on the new description. If the AI is unavailable, the old
+    # analysis is already cleared, so it is regenerated when the reviewer opens the idea.
+    try:
+        with st.spinner("Resubmitting and refreshing the AI evaluation…"):
+            evaluator.analyze_idea(idea["id"])
+        st.session_state.flash = f"{idea['id']} resubmitted for review."
+    except ai.AIError:
+        st.session_state.flash = (
+            f"{idea['id']} resubmitted. The AI evaluation will be refreshed when your reviewer opens it."
+        )
+    st.rerun()

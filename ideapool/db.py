@@ -54,6 +54,17 @@ CREATE TABLE IF NOT EXISTS ai_analyses (
     created_at     TEXT NOT NULL
 );
 
+-- Earlier versions of an idea's description, saved when the submitter revises it.
+CREATE TABLE IF NOT EXISTS idea_revisions (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    idea_id           TEXT NOT NULL REFERENCES ideas (id) ON DELETE CASCADE,
+    old_description   TEXT NOT NULL,
+    previous_ai_score REAL,
+    edited_by         TEXT NOT NULL,
+    created_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_revisions_idea ON idea_revisions (idea_id);
+
 -- Reviewer-confirmed links between overlapping ideas; the pair is stored sorted.
 CREATE TABLE IF NOT EXISTS idea_links (
     idea_a       TEXT NOT NULL REFERENCES ideas (id) ON DELETE CASCADE,
@@ -133,6 +144,7 @@ def list_ideas(submitters: list[str]) -> list[dict]:
         rows = conn.execute(
             f"""SELECT i.*,
                        (SELECT COUNT(*) FROM comments c WHERE c.idea_id = i.id) AS comment_count,
+                       (SELECT COUNT(*) FROM idea_revisions r WHERE r.idea_id = i.id) AS revision_count,
                        a.overall_score AS ai_score,
                        a.recommendation AS ai_recommendation
                 FROM ideas i
@@ -185,6 +197,52 @@ def update_status(idea_id: str, new_status: Status, changed_by: str) -> bool:
             (idea_id, row["status"], new_status, changed_by, ts),
         )
     return True
+
+
+def revise_idea(idea_id: str, submitter: str, new_description: str) -> bool:
+    """Submitter edits the description of an idea in Needs Revision and resubmits it.
+
+    Saves the old description (and its AI score) as a revision, moves the idea back to
+    Submitted, and deletes the now-outdated AI analysis. Returns False if the idea is not
+    this submitter's or is no longer in Needs Revision (e.g. a stale page).
+    """
+    new_description = new_description.strip()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT i.description, i.status, i.submitter, a.overall_score FROM ideas i"
+            " LEFT JOIN ai_analyses a ON a.idea_id = i.id WHERE i.id = ?",
+            (idea_id,),
+        ).fetchone()
+        if (row is None or row["status"] != Status.NEEDS_REVISION
+                or row["submitter"].lower() != submitter.lower()):
+            return False
+        ts = _now()
+        conn.execute(
+            "INSERT INTO idea_revisions (idea_id, old_description, previous_ai_score, edited_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (idea_id, row["description"], row["overall_score"], submitter, ts),
+        )
+        conn.execute(
+            "UPDATE ideas SET description = ?, status = ?, updated_at = ? WHERE id = ?",
+            (new_description, Status.SUBMITTED, ts, idea_id),
+        )
+        conn.execute(
+            "INSERT INTO status_history (idea_id, from_status, to_status, changed_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (idea_id, Status.NEEDS_REVISION, Status.SUBMITTED, submitter, ts),
+        )
+        conn.execute("DELETE FROM ai_analyses WHERE idea_id = ?", (idea_id,))
+    return True
+
+
+def list_revisions(idea_id: str) -> list[dict]:
+    """Earlier descriptions of an idea, newest first."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM idea_revisions WHERE idea_id = ? ORDER BY created_at DESC, id DESC",
+            (idea_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def list_status_history(idea_id: str) -> list[dict]:

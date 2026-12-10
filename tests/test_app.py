@@ -106,3 +106,52 @@ def test_ai_failure_is_shown_not_crashing(temp_db, monkeypatch):
     at = _open_idea("Reviewer_1", "IDEA-001")
     assert any("GEMINI_API_KEY" in e.value for e in at.error)
     assert any(b.label == "🔄 Retry" for b in at.button)
+
+
+def test_submitter_edits_and_resubmits(temp_db, fake_ai):
+    from ideapool.ai import evaluator
+    evaluator.analyze_idea("IDEA-001")
+    db.update_status("IDEA-001", "Needs Revision", "Reviewer_1")
+    fake_ai.calls.clear()
+
+    at = _login("Submitter_1")
+    assert at.text_area(key="revise_desc_IDEA-001").value.startswith("A Slack bot")
+    resubmit = lambda: next(b for b in at.button if b.label == "Resubmit for review").click().run()  # noqa: E731
+
+    resubmit()                                   # unchanged description is rejected
+    assert any("Change the description" in w.value for w in at.warning)
+
+    at.text_area(key="revise_desc_IDEA-001").input("Slack bot for 2-hour staging bookings; MVP for 1 squad.")
+    at.text_area(key="revise_note_IDEA-001").input("Scoped down to one squad.")
+    resubmit()
+    assert not at.exception
+    idea = db.get_idea("IDEA-001")
+    assert idea["status"] == "Submitted" and idea["description"].startswith("Slack bot for 2-hour")
+    assert len(fake_ai.calls) == 1 and "Slack bot for 2-hour" in fake_ai.calls[0]   # re-evaluated
+    assert db.get_analysis("IDEA-001") is not None
+    assert db.list_comments("IDEA-001")[-1]["body"] == "Scoped down to one squad."
+    assert not any(b.label == "Resubmit for review" for b in at.button)            # form gone
+
+
+def test_resubmit_when_ai_is_down(temp_db, monkeypatch):
+    from ideapool import ai
+    from ideapool.ai import evaluator
+
+    def broken():
+        raise ai.AIError("Gemini is busy")
+    monkeypatch.setattr(evaluator, "get_provider", broken)
+    db.update_status("IDEA-005", "Needs Revision", "Reviewer_1")
+    at = _login("Submitter_1")
+    at.text_area(key="revise_desc_IDEA-005").input("Clearer description of the leave sync check.")
+    next(b for b in at.button if b.label == "Resubmit for review").click().run()
+    assert not at.exception
+    assert db.get_idea("IDEA-005")["status"] == "Submitted"
+
+
+def test_reviewer_sees_revision(temp_db):
+    db.update_status("IDEA-001", "Needs Revision", "Reviewer_1")
+    db.revise_idea("IDEA-001", "Submitter_1", "Revised description text here.")
+    at = _open_idea("Reviewer_1", "IDEA-001")
+    assert "IDEA-001" in at.dataframe[0].value["ID"].tolist()
+    assert any("✏️" in s for s in at.dataframe[0].value["Status"])
+    assert any("revised by Submitter_1" in i.value for i in at.info)
