@@ -21,7 +21,6 @@ def render() -> None:
                 users,
                 index=None,
                 placeholder="Select a user…",
-                format_func=lambda u: f"{u}  ·  {auth.get_role(u).title()}",
             )
             if st.form_submit_button("Enter", type="primary", width="stretch"):
                 if user:

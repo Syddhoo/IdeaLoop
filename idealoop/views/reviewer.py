@@ -11,11 +11,6 @@ from idealoop.views import milestones_view
 from idealoop.views.common import fmt_ts, render_comments, render_history, show_flash, status_badge
 
 NO_CHANGE = "Keep current status"
-RECOMMENDATION_STYLE = {  # icon + label, never color alone
-    "Approve": ("✅", "green"),
-    "Needs Revision": ("✏️", "orange"),
-    "Park": ("⏸️", "gray"),
-}
 RELATIONSHIP_STYLE = {"duplicate": "red", "overlapping": "orange", "related": "blue"}
 
 
@@ -79,8 +74,7 @@ def _queue(user: str, ideas: list[dict], overlaps: dict[str, list[str]], group_o
                 "Group": [group_of[i["id"]]["name"] if i["id"] in group_of else "" for i in shown],
                 "Overlaps with": [overlaps.get(i["id"], []) for i in shown],
                 "AI score": [i["ai_score"] for i in shown],
-                "AI suggests": [i["ai_recommendation"] or "" for i in shown],
-                "Submitted": [fmt_ts(i["created_at"]) for i in shown],
+                "Status changed": [fmt_ts(i["updated_at"]) for i in shown],
                 "💬": [i["comment_count"] for i in shown],
             }
         )
@@ -154,7 +148,7 @@ def _detail(idea: dict, user: str, overlaps_with: list[str], group: dict | None 
     st.subheader(idea["title"])
     st.markdown(
         f"`{idea['id']}` · by **{idea['submitter']}** · {idea['department']}"
-        f" · submitted {fmt_ts(idea['created_at'])} · {status_badge(idea['status'])}"
+        f" · {status_badge(idea['status'])} since {fmt_ts(idea['updated_at'])}"
     )
     badges = [f":orange-badge[🔁 Overlaps with {other}]" for other in overlaps_with]
     if group:
@@ -209,10 +203,8 @@ def _ai_header(idea: dict, stored: StoredAnalysis | None) -> None:
         if error:
             st.error(f"AI analysis failed: {error}")
         elif stored:
-            icon, color = RECOMMENDATION_STYLE[stored.analysis.evaluation.recommendation]
             st.markdown(
-                f"🤖 **AI score {stored.overall_score:.1f}/10** · "
-                f":{color}-badge[{icon} {stored.analysis.evaluation.recommendation}]  \n"
+                f"🤖 **AI score {stored.overall_score:.1f}/10**  \n"
                 f":gray[{stored.provider.title()} · {stored.model} · {fmt_ts(stored.created_at)}]"
             )
     with btn:
@@ -235,16 +227,12 @@ def _score_before_revision(idea_id: str, stored: StoredAnalysis) -> float | None
 
 def _evaluation(stored: StoredAnalysis, previous_score: float | None = None) -> None:
     ev = stored.analysis.evaluation
-    icon, _ = RECOMMENDATION_STYLE[ev.recommendation]
-    c1, c2 = st.columns(2)
     delta = None if previous_score is None else round(stored.overall_score - previous_score, 1)
-    c1.metric(
+    st.metric(
         "Overall score", f"{stored.overall_score:.1f} / 10", delta=delta,
         help=None if delta is None else f"Change since the revision (previous score {previous_score:.1f}).",
     )
-    c2.metric("AI recommendation", f"{icon} {ev.recommendation}")
     st.markdown(ev.summary)
-    st.caption(f"Why: {ev.recommendation_reason}")
 
     for key, (label, weight, high_means) in CRITERIA.items():
         crit = getattr(ev, key)

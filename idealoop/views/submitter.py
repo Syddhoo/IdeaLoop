@@ -78,8 +78,8 @@ def _my_ideas(ideas: list[dict]) -> None:
         with st.container(border=True):
             st.markdown(f"#### {idea['title']}")
             st.markdown(
-                f"`{idea['id']}` · {idea['department']} · submitted {fmt_ts(idea['created_at'])}"
-                f" · {status_badge(idea['status'])}"
+                f"`{idea['id']}` · {idea['department']} · {status_badge(idea['status'])}"
+                f" since {fmt_ts(idea['updated_at'])}"
             )
             needs_revision = idea["status"] == Status.NEEDS_REVISION
             if needs_revision:

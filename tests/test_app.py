@@ -4,6 +4,7 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 
 from idealoop import db
+from idealoop.views.common import fmt_ts
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 
@@ -21,7 +22,6 @@ def test_landing_lists_users(temp_db):
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
     assert any("Submit ideas" in m.value for m in at.markdown)
-    assert "Reviewer_2" in at.selectbox[0].options[-1]
 
 
 def test_submitter_submits_idea(temp_db):
@@ -167,3 +167,23 @@ def test_overlap_tags_for_reviewer_only(temp_db):
 
     sub = _login("Submitter_1")
     assert not any("Overlaps" in m.value for m in sub.markdown)
+
+
+def test_dropdown_shows_names_only(temp_db):
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert at.selectbox[0].options[-1] == "Reviewer_2"                      # no "· Reviewer"
+
+
+def test_cards_show_latest_status_change_time(temp_db):
+    db.update_status("IDEA-001", "Under Review", "Reviewer_1")
+    changed = fmt_ts(db.get_idea("IDEA-001")["updated_at"])
+    sub = _login("Submitter_1")
+    assert any("Under Review" in m.value and f"since {changed}" in m.value for m in sub.markdown)
+    assert not any(" submitted " in m.value for m in sub.markdown)
+
+
+def test_no_ai_status_recommendation(temp_db):
+    at = _open_idea("Reviewer_1", "IDEA-001")
+    assert not at.exception
+    assert not any(m.label == "AI recommendation" for m in at.metric)
+    assert any(m.label == "Overall score" for m in at.metric)

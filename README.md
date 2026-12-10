@@ -42,7 +42,7 @@ Restart the app after changing `.env`.
 One AI call per idea returns all three results, stored in SQLite (`ai_analyses` table):
 
 - **Evaluation**: feasibility, business impact, cost/effort and strategic alignment (1-10, each
-  with a rationale), a summary and a recommendation (Approve / Needs Revision / Park). The
+  with a rationale) and a summary; the status decision is left to the reviewer. The
   overall score is a weighted average computed by the app (35% impact, 25% feasibility,
   25% alignment, 15% cost/effort), not a number the model invents.
 - **Duplicates & overlap**: the idea is compared with the other ideas from the same reviewer's submitters,
