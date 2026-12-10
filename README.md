@@ -1,22 +1,37 @@
 # IdeaLoop
 
-Hackathon demo (InnovateX 2026, IdeaLoop AI): employees submit ideas, Claude evaluates them,
-and reviewers discuss and decide on them.
+Hackathon demo (InnovateX 2026, IdeaLoop AI): employees submit ideas, AI evaluates them and flags
+overlaps, and reviewers approve, group and plan them.
 
-**Stack:** Python 3.12 · Streamlit · SQLite · Anthropic Claude API
+**Stack:** Python 3.12 · Streamlit · SQLite · Google Gemini (default) or Anthropic Claude
 
-## Run
+Repository: https://github.com/Syddhoo/IdeaLoop
+
+## Run the project
+
+Requires Python 3.12 and git. Commands are for Windows PowerShell; on macOS/Linux use
+`source .venv/bin/activate` instead of the `Activate.ps1` line.
 
 ```powershell
+git clone https://github.com/Syddhoo/IdeaLoop.git
+cd IdeaLoop
+python -m venv .venv
 .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env      # then put your GEMINI_API_KEY in .env
 streamlit run app.py
 ```
 
-First-time setup: `python -m venv .venv`, then `pip install -r requirements.txt`.
+The app opens at http://localhost:8501. Pick a user (for example `Submitter_1` or `Reviewer_1`)
+and click **Enter**. The SQLite database `data/idealoop.db` and the sample ideas are created on the
+first run; delete that file to reset the demo.
+
+Next time, only the last two lines are needed: activate the environment and `streamlit run app.py`.
+Without an API key the app still runs; only the AI features show an error.
 
 ## AI provider
 
-Copy `.env.example` to `.env`. The provider is one setting:
+The provider is one setting in `.env`:
 
 | `AI_PROVIDER` | Also set |
 |---|---|
